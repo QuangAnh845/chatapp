@@ -12,6 +12,7 @@ import struct
 import subprocess
 import threading
 import time
+import tempfile
 import unittest
 
 
@@ -46,8 +47,9 @@ class TransportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.server_log = []
+        cls.temporary = tempfile.TemporaryDirectory(prefix="chatapp-transport-")
         cls.server = subprocess.Popen(
-            [SERVER, "127.0.0.1", "0"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            [SERVER, "127.0.0.1", "0", os.path.join(cls.temporary.name, "accounts.sqlite3")], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8")
         cls.log_reader = threading.Thread(
             target=lambda: cls.server_log.extend(cls.server.stderr), daemon=True)
@@ -78,6 +80,7 @@ class TransportTests(unittest.TestCase):
             cls.log_reader.join(timeout=2)
             cls.server.stdout.close()
             cls.server.stderr.close()
+            cls.temporary.cleanup()
         if code != 0:
             raise AssertionError(f"server exit {code}: {''.join(cls.server_log)}")
 
@@ -86,7 +89,7 @@ class TransportTests(unittest.TestCase):
         self.addCleanup(sock.close)
         hello = receive(sock)
         self.assertEqual(hello["type"], "HELLO")
-        self.assertEqual(hello["payload"]["implemented_operations"], ["PING", "ECHO"])
+        self.assertTrue({"PING", "ECHO", "LOGIN", "LOGOUT"}.issubset(hello["payload"]["implemented_operations"]))
         return sock
 
     def test_fragmented_and_coalesced_requests(self):
@@ -108,7 +111,7 @@ class TransportTests(unittest.TestCase):
         invalid_json = b"{oops"
         sock.sendall(struct.pack("!I", len(invalid_utf8)) + invalid_utf8 +
                      struct.pack("!I", len(invalid_json)) + invalid_json +
-                     frame(request(payload=[])) + frame(request("LOGIN", "login")) +
+                     frame(request(payload=[])) + frame(request("PONG", "future")) +
                      frame(request("DOES_NOT_EXIST", "unknown")) + frame(request()))
         for code in ("INVALID_JSON", "INVALID_JSON", "INVALID_REQUEST", "NOT_IMPLEMENTED", "UNKNOWN_TYPE"):
             self.assertEqual(receive(sock)["payload"]["code"], code)

@@ -41,7 +41,8 @@ target_include_directories(chat_sessions PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(chat_sessions PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(chat_server server/main.cpp)
-target_link_libraries(chat_server PRIVATE chat_common chat_sessions)
+target_sources(chat_server PRIVATE server/auth/auth_worker.cpp)
+target_link_libraries(chat_server PRIVATE chat_common chat_sessions chat_accounts PkgConfig::SODIUM Threads::Threads)
 target_compile_options(chat_server PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(chat_client client/main.cpp)
@@ -76,4 +77,10 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/seed_users_integration.py
             --seed $<TARGET_FILE:seed_users>)
     set_tests_properties(seed_users_integration PROPERTIES TIMEOUT 60)
+
+    add_test(NAME authentication
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/auth_integration.py
+            --server $<TARGET_FILE:chat_server> --client $<TARGET_FILE:chat_client>
+            --seed $<TARGET_FILE:seed_users>)
+    set_tests_properties(authentication PROPERTIES TIMEOUT 45)
 endif()

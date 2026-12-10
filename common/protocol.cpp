@@ -64,9 +64,9 @@ Json make_error(const Json& request_id, const std::string& code, const std::stri
 
 Json make_hello() {
     return {{"version", kProtocolVersion}, {"type", "HELLO"}, {"event_id", "hello"},
-            {"payload", {{"server", "chatapp"}, {"stage", "transport"},
+            {"payload", {{"server", "chatapp"}, {"stage", "authentication"},
                          {"max_payload_bytes", 65536},
-                         {"implemented_operations", Json::array({"PING", "ECHO"})}}}};
+                         {"implemented_operations", Json::array({"PING", "ECHO", "LOGIN", "LOGOUT"})}}}};
 }
 
 bool is_planned_operation(const std::string& type) {

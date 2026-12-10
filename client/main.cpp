@@ -5,17 +5,55 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <csignal>
+#include <functional>
 #include <iostream>
 #include <mutex>
 #include <poll.h>
 #include <stdexcept>
 #include <sys/socket.h>
 #include <thread>
+#include <termios.h>
 #include <unistd.h>
 
 namespace {
 
 std::mutex output_mutex;
+volatile std::sig_atomic_t stop_requested = 0;
+
+void request_stop(int) { stop_requested = 1; }
+
+class PasswordPrompt {
+public:
+    ~PasswordPrompt() { restore(); }
+    void hide() {
+        if (::isatty(STDIN_FILENO)) {
+            if (::tcgetattr(STDIN_FILENO, &saved_) < 0) {
+                throw std::runtime_error("cannot read terminal settings");
+            }
+            auto hidden = saved_;
+            hidden.c_lflag &= static_cast<tcflag_t>(~ECHO);
+            if (::tcsetattr(STDIN_FILENO, TCSANOW, &hidden) < 0) {
+                throw std::runtime_error("cannot hide password input");
+            }
+            active_ = true;
+        }
+    }
+    void restore() noexcept {
+        if (active_) {
+            while (::tcsetattr(STDIN_FILENO, TCSANOW, &saved_) < 0 && errno == EINTR) {}
+            active_ = false;
+        }
+    }
+private:
+    termios saved_{};
+    bool active_ = false;
+};
+
+struct InputState {
+    std::string login_username;
+    PasswordPrompt prompt;
+};
 
 void print_line(const std::string& text) {
     const std::lock_guard<std::mutex> lock(output_mutex);
@@ -32,6 +70,11 @@ void receive_loop(int socket, std::atomic<bool>& running, std::atomic<bool>& fai
                 for (const auto& frame : decoder.feed(buffer.data(), received)) {
                     const auto message = chat::parse_json(frame);
                     print_line("[server] " + message.dump(-1, ' ', false));
+                    if (message.value("type", "") == "RESPONSE" && message.contains("payload") &&
+                        message["payload"].value("operation", "") == "LOGOUT") {
+                        running = false;
+                        break;
+                    }
                 }
             } else if (received < 0 && errno == EINTR) {
                 continue;
@@ -52,30 +95,54 @@ void receive_loop(int socket, std::atomic<bool>& running, std::atomic<bool>& fai
 }
 
 void help() {
-    print_line("Commands: /ping | /echo <text> | /raw <JSON request> | /help | /quit");
-    print_line("This milestone tests TCP framing; login and chat commands are not implemented yet.");
+    print_line("Commands: /login <username> | /logout | /ping | /echo <text> | /raw <JSON> | /help | /quit");
+    print_line("Enter the password on the next line after /login. Chat is not implemented yet.");
 }
 
-bool command(int socket, const std::string& line, std::size_t& sequence, bool& failed) {
-    if (line.empty()) {
+bool command(int socket, const std::string& line, std::size_t& sequence, bool& failed, InputState& input) {
+    const bool password_line = !input.login_username.empty();
+    if (line.empty() && !password_line) {
         return true;
     }
-    if (line == "/quit") {
+    if (line == "/quit" && !password_line) {
         return false;
     }
-    if (line == "/help") {
+    if (line == "/help" && !password_line) {
         help();
+        return true;
+    }
+    if (!password_line && line.rfind("/login ", 0) == 0) {
+        const auto username = line.substr(7);
+        if (username.size() < 3 || username.size() > 32 ||
+            username.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos) {
+            print_line("[system] Username must be 3..32 ASCII letters, digits or underscores.");
+            return true;
+        }
+        input.prompt.hide();
+        input.login_username = username;
+        print_line("[system] Password (input hidden):");
         return true;
     }
     try {
         chat::Json request;
-        if (line.rfind("/raw ", 0) == 0) {
+        if (!password_line && line.rfind("/raw ", 0) == 0) {
             request = chat::parse_json(line.substr(5));
         } else {
             request = {{"version", chat::kProtocolVersion},
                        {"request_id", "req-" + std::to_string(++sequence)},
                        {"payload", chat::Json::object()}};
-            if (line == "/ping") {
+            if (password_line) {
+                request["type"] = "LOGIN";
+                request["payload"] = {{"username", input.login_username}, {"password", line}};
+                input.login_username.clear();
+                input.prompt.restore();
+                if (line.size() < 8 || line.size() > 128) {
+                    print_line("[system] Password must contain 8..128 bytes.");
+                    return true;
+                }
+            } else if (line == "/logout") {
+                request["type"] = "LOGOUT";
+            } else if (line == "/ping") {
                 request["type"] = "PING";
             } else if (line == "/echo" || line.rfind("/echo ", 0) == 0) {
                 request["type"] = "ECHO";
@@ -102,12 +169,13 @@ int run(int socket) {
     std::atomic<bool> receive_failed{false};
     std::thread receiver(receive_loop, socket, std::ref(running), std::ref(receive_failed));
     bool send_failed = false;
+    InputState input_state;
     try {
         help();
         std::size_t sequence = 0;
         std::string pending;
         std::array<char, 4096> input{};
-        while (running) {
+        while (running && !stop_requested) {
             pollfd stdin_event{STDIN_FILENO, POLLIN, 0};
             const int ready = ::poll(&stdin_event, 1, 100);
             if (ready < 0) {
@@ -131,7 +199,7 @@ int run(int socket) {
             }
             if (size == 0) {
                 if (!pending.empty()) {
-                    command(socket, pending, sequence, send_failed);
+                    command(socket, pending, sequence, send_failed, input_state);
                 }
                 break;
             }
@@ -143,7 +211,7 @@ int run(int socket) {
                 if (!line.empty() && line.back() == '\r') {
                     line.pop_back();
                 }
-                if (!command(socket, line, sequence, send_failed)) {
+                if (!command(socket, line, sequence, send_failed, input_state)) {
                     running = false;
                     break;
                 }
@@ -177,6 +245,8 @@ int main(int argc, char** argv) {
         }
         const std::string host = argc > 1 ? argv[1] : "127.0.0.1";
         const int port = argc > 2 ? chat::parse_port(argv[2]) : 5555;
+        std::signal(SIGINT, request_stop);
+        std::signal(SIGTERM, request_stop);
         auto socket = chat::connect_tcp(host, port);
         print_line("[system] Connected to " + host + ":" + std::to_string(port));
         return run(socket.get());

@@ -2,6 +2,9 @@
 #include "common/protocol.hpp"
 #include "common/socket.hpp"
 #include "server/sessions/session_registry.hpp"
+#include "server/auth/auth_worker.hpp"
+#include "server/auth/password.hpp"
+#include "server/storage/account_store.hpp"
 
 #include <algorithm>
 #include <array>
@@ -37,8 +40,15 @@ struct Connection {
     std::size_t send_offset = 0;
     std::size_t queued_bytes = 0;
     bool read_closed = false;
+    bool failed = false;
     std::optional<Clock::time_point> incomplete_since;
     Clock::time_point last_write = Clock::now();
+};
+
+struct Runtime {
+    chat::SessionRegistry sessions;
+    chat::AuthWorker& auth;
+    std::map<chat::ConnectionId, chat::Json> pending_logins;
 };
 
 bool enqueue(Connection& connection, const chat::Json& message) {
@@ -54,7 +64,7 @@ bool enqueue(Connection& connection, const chat::Json& message) {
     return true;
 }
 
-bool handle_frame(Connection& connection, const std::string& frame) {
+bool handle_frame(Connection& connection, const std::string& frame, Runtime& runtime) {
     chat::Json request;
     try {
         request = chat::parse_json(frame);
@@ -73,6 +83,41 @@ bool handle_frame(Connection& connection, const std::string& frame) {
         response = chat::make_response(request, {{"pong", true}});
     } else if (type == "ECHO") {
         response = chat::make_response(request, request["payload"]);
+    } else if (type == "LOGIN") {
+        const auto* session = runtime.sessions.find(connection.id);
+        if (session->state == chat::SessionState::Authenticated) {
+            response = chat::make_error(request["request_id"], "ALREADY_AUTHENTICATED", "already logged in");
+        } else if (session->state == chat::SessionState::Authenticating) {
+            response = chat::make_error(request["request_id"], "AUTH_IN_PROGRESS", "authentication is in progress");
+        } else {
+            const auto& payload = request["payload"];
+            if (!payload.contains("username") || !payload["username"].is_string() ||
+                !payload.contains("password") || !payload["password"].is_string() ||
+                !chat::storage::valid_username(payload["username"].get_ref<const std::string&>()) ||
+                !chat::auth::valid_password_length(payload["password"].get_ref<const std::string&>())) {
+                response = chat::make_error(request["request_id"], "INVALID_REQUEST", "invalid username or password format");
+            } else {
+                runtime.sessions.begin_auth(connection.id);
+                if (runtime.auth.submit(connection.id, payload["username"].get<std::string>(),
+                                        payload["password"].get<std::string>())) {
+                    runtime.pending_logins.emplace(connection.id, chat::Json{
+                        {"version", 1}, {"type", "LOGIN"}, {"request_id", request["request_id"]},
+                        {"payload", chat::Json::object()}});
+                    return true;
+                }
+                runtime.sessions.fail_auth(connection.id);
+                response = chat::make_error(request["request_id"], "LIMIT_EXCEEDED", "authentication queue is full");
+            }
+        }
+    } else if (type == "LOGOUT") {
+        const auto* session = runtime.sessions.find(connection.id);
+        if (session->state != chat::SessionState::Authenticated) {
+            response = chat::make_error(request["request_id"], "UNAUTHENTICATED", "login required");
+        } else {
+            runtime.sessions.begin_close(connection.id);
+            connection.read_closed = true;
+            response = chat::make_response(request, chat::Json::object());
+        }
     } else {
         const bool planned = chat::is_planned_operation(type);
         response = chat::make_error(request["request_id"],
@@ -97,7 +142,7 @@ bool handle_frame(Connection& connection, const std::string& frame) {
     return enqueue(connection, response);
 }
 
-bool receive_ready(Connection& connection) {
+bool receive_ready(Connection& connection, Runtime& runtime) {
     std::array<char, 8192> buffer{};
     std::size_t received_this_round = 0;
     while (received_this_round < kIoBudget) {
@@ -106,8 +151,11 @@ bool receive_ready(Connection& connection) {
             received_this_round += static_cast<std::size_t>(received);
             try {
                 for (const auto& frame : connection.decoder.feed(buffer.data(), received)) {
-                    if (!handle_frame(connection, frame)) {
+                    if (!handle_frame(connection, frame, runtime)) {
                         return false;
+                    }
+                    if (connection.read_closed) {
+                        return true;
                     }
                 }
             } catch (const std::length_error&) {
@@ -182,11 +230,50 @@ void accept_ready(int listener, std::map<int, Connection>& connections, chat::Se
     }
 }
 
-void run(int listener) {
+void apply_auth_results(Runtime& runtime, std::map<int, Connection>& connections) {
+    for (auto& result : runtime.auth.take_results()) {
+        const auto pending = runtime.pending_logins.find(result.connection_id);
+        if (pending == runtime.pending_logins.end()) {
+            continue;
+        }
+        const auto request = std::move(pending->second);
+        runtime.pending_logins.erase(pending);
+        const auto connection = std::find_if(connections.begin(), connections.end(), [&](const auto& entry) {
+            return entry.second.id == result.connection_id;
+        });
+        if (connection == connections.end() || connection->second.read_closed) {
+            continue;
+        }
+        chat::Json response;
+        if (result.internal_error) {
+            runtime.sessions.fail_auth(result.connection_id);
+            response = chat::make_error(request["request_id"], "INTERNAL_ERROR", "authentication unavailable");
+        } else if (!result.user) {
+            runtime.sessions.fail_auth(result.connection_id);
+            response = chat::make_error(request["request_id"], "INVALID_CREDENTIALS", "invalid username or password");
+        } else {
+            const auto outcome = runtime.sessions.authenticate(result.connection_id, *result.user);
+            if (outcome == chat::AuthOutcome::Stale) {
+                continue;
+            }
+            if (outcome == chat::AuthOutcome::AlreadyOnline) {
+                response = chat::make_error(request["request_id"], "ALREADY_ONLINE", "account is already online");
+            } else {
+                response = chat::make_response(request, {{"user", {{"user_id", result.user->id},
+                                                                  {"username", result.user->username}}}});
+            }
+        }
+        if (!enqueue(connection->second, response)) {
+            connection->second.failed = true;
+        }
+    }
+}
+
+void run(int listener, chat::AuthWorker& auth) {
     std::map<int, Connection> connections;
-    chat::SessionRegistry sessions;
+    Runtime runtime{{}, auth, {}};
     while (!stop_requested) {
-        std::vector<pollfd> watched{{listener, POLLIN, 0}};
+        std::vector<pollfd> watched{{listener, POLLIN, 0}, {auth.notification_fd(), POLLIN, 0}};
         for (const auto& [fd, connection] : connections) {
             short events = connection.read_closed ? 0 : POLLIN;
             if (!connection.outgoing.empty()) {
@@ -205,15 +292,18 @@ void run(int listener) {
             throw std::runtime_error("listener failed");
         }
         if (watched.front().revents & POLLIN) {
-            accept_ready(listener, connections, sessions);
+            accept_ready(listener, connections, runtime.sessions);
         }
-        for (std::size_t i = 1; i < watched.size(); ++i) {
+        if (watched[1].revents & POLLIN) {
+            apply_auth_results(runtime, connections);
+        }
+        for (std::size_t i = 2; i < watched.size(); ++i) {
             const auto fd = watched[i].fd;
             const auto events = watched[i].revents;
             auto& connection = connections.at(fd);
-            bool alive = !(events & (POLLERR | POLLNVAL));
+            bool alive = !connection.failed && !(events & (POLLERR | POLLNVAL));
             if (alive && !connection.read_closed && (events & (POLLIN | POLLHUP))) {
-                alive = receive_ready(connection);
+                alive = receive_ready(connection, runtime);
             }
             if (alive && (events & POLLOUT)) {
                 alive = send_ready(connection);
@@ -226,7 +316,8 @@ void run(int listener) {
                 alive = false;
             }
             if (!alive || (connection.read_closed && connection.outgoing.empty())) {
-                sessions.disconnect(connection.id);
+                runtime.pending_logins.erase(connection.id);
+                runtime.sessions.disconnect(connection.id);
                 connections.erase(fd);
                 std::cerr << "disconnected fd=" << fd << " active=" << connections.size() << '\n';
             }
@@ -239,21 +330,22 @@ void run(int listener) {
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string(argv[1]) == "--help") {
-            std::cout << "Usage: chat_server [IPv4 bind address] [port]\n"
-                         "Defaults: 127.0.0.1 5555. Port 0 selects an available port.\n";
+            std::cout << "Usage: chat_server [IPv4 bind address] [port] [database path]\n"
+                         "Defaults: 127.0.0.1 5555 data/chatapp.sqlite3. Port 0 selects an available port.\n";
             return 0;
         }
-        if (argc > 3) {
-            throw std::invalid_argument("usage: chat_server [IPv4 bind address] [port]");
+        if (argc > 4) {
+            throw std::invalid_argument("usage: chat_server [IPv4 bind address] [port] [database path]");
         }
         const std::string host = argc > 1 ? argv[1] : "127.0.0.1";
         const int port = argc > 2 ? chat::parse_port(argv[2], true) : 5555;
+        chat::AuthWorker auth(argc > 3 ? argv[3] : "data/chatapp.sqlite3");
         std::signal(SIGINT, request_stop);
         std::signal(SIGTERM, request_stop);
         int bound_port = 0;
         auto listener = chat::make_listener(host, port, bound_port);
         std::cout << "LISTENING " << host << ' ' << bound_port << std::endl;
-        run(listener.get());
+        run(listener.get(), auth);
         std::cerr << "server stopped\n";
         return 0;
     } catch (const std::exception& error) {
