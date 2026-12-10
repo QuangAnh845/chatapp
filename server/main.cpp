@@ -1,6 +1,7 @@
 #include "common/framing.hpp"
 #include "common/protocol.hpp"
 #include "common/socket.hpp"
+#include "server/sessions/session_registry.hpp"
 
 #include <algorithm>
 #include <array>
@@ -28,8 +29,9 @@ volatile std::sig_atomic_t stop_requested = 0;
 void request_stop(int) { stop_requested = 1; }
 
 struct Connection {
-    explicit Connection(chat::UniqueFd fd) : socket(std::move(fd)) {}
+    Connection(chat::UniqueFd fd, chat::ConnectionId id) : socket(std::move(fd)), id(id) {}
     chat::UniqueFd socket;
+    chat::ConnectionId id;
     chat::FrameDecoder decoder;
     std::deque<std::string> outgoing;
     std::size_t send_offset = 0;
@@ -157,7 +159,7 @@ bool send_ready(Connection& connection) {
     return true;
 }
 
-void accept_ready(int listener, std::map<int, Connection>& connections) {
+void accept_ready(int listener, std::map<int, Connection>& connections, chat::SessionRegistry& sessions) {
     for (int accepted = 0; accepted < 16; ++accepted) {
         chat::UniqueFd socket(::accept4(listener, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC));
         if (socket.get() < 0) {
@@ -174,7 +176,7 @@ void accept_ready(int listener, std::map<int, Connection>& connections) {
             continue;
         }
         const int fd = socket.get();
-        auto inserted = connections.emplace(fd, Connection(std::move(socket)));
+        auto inserted = connections.emplace(fd, Connection(std::move(socket), sessions.open()));
         enqueue(inserted.first->second, chat::make_hello());
         std::cerr << "connected fd=" << fd << " active=" << connections.size() << '\n';
     }
@@ -182,6 +184,7 @@ void accept_ready(int listener, std::map<int, Connection>& connections) {
 
 void run(int listener) {
     std::map<int, Connection> connections;
+    chat::SessionRegistry sessions;
     while (!stop_requested) {
         std::vector<pollfd> watched{{listener, POLLIN, 0}};
         for (const auto& [fd, connection] : connections) {
@@ -202,7 +205,7 @@ void run(int listener) {
             throw std::runtime_error("listener failed");
         }
         if (watched.front().revents & POLLIN) {
-            accept_ready(listener, connections);
+            accept_ready(listener, connections, sessions);
         }
         for (std::size_t i = 1; i < watched.size(); ++i) {
             const auto fd = watched[i].fd;
@@ -223,6 +226,7 @@ void run(int listener) {
                 alive = false;
             }
             if (!alive || (connection.read_closed && connection.outgoing.empty())) {
+                sessions.disconnect(connection.id);
                 connections.erase(fd);
                 std::cerr << "disconnected fd=" << fd << " active=" << connections.size() << '\n';
             }
