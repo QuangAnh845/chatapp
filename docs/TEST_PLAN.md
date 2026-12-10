@@ -3,7 +3,7 @@
 ## 1. Phạm vi hiện tại
 
 M0 và M1: TCP framing, tài khoản, đăng nhập, quản lý phiên, logout và danh sách
-online; M2 bổ sung chat riêng, lời mời, kết thúc và chuyển người chat.
+online; M2 hiện là tìm username, kết bạn, tin riêng online/offline và lịch sử SQLite.
 Chat nhóm, heartbeat, demo hai máy và đo tải chat cuối cùng chưa được nghiệm thu.
 
 Chạy từ Ubuntu/WSL2 sau khi build:
@@ -26,8 +26,7 @@ khi chạy. Không ghi vào database demo và không cần server đang mở s�
 | sessions | Chuyển trạng thái, trùng tài khoản, loại chính mình khỏi online, close nhiều lần, connection_id cũ không chiếm phiên mới |
 | auth_worker | Chỉ nhận tối đa 32 công việc gồm cả kết quả chờ lấy; nhận đủ từng kết quả qua pipe; lấy kết quả giải phóng chỗ; lỗi database startup được truyền về |
 | authentication | 11 tình huống TCP/pseudo-terminal bên dưới |
-| private_chat | Quyền chấp nhận/từ chối, một chat/lời mời mỗi người, hết hạn ở mốc 60 giây bằng đồng hồ truyền vào, dọn đúng một lần khi ngắt |
-| private_chat_integration | 8 tình huống TCP/CLI: tin hai chiều UTF-8 và không lộ người ngoài; hủy/từ chối/quyền; lời mời đua nhau/BUSY; kết thúc/chuyển chat; đầu vào và 4096 byte; reset/logout; ngắt lúc chờ; lệnh terminal thật |
+| friends_integration | 7 tình huống TCP/CLI: tìm username offline; yêu cầu và bạn bè qua restart; quyền/không phải bạn; yêu cầu giao nhau và nhiều bạn; đầu vào/xóa API mời chat cũ; chuyển lịch sử cũ; CLI nhắn offline |
 | history_integration | 7 tình huống: lưu qua logout/restart và ID không trùng; phân trang với UTF-8/control characters; chống đọc/giả reader; PING khi database bận và thứ tự tin/kết thúc; lỗi ghi không ack/phát tin; giới hạn 32 công việc; ghi trước logout và phiên mới không nhận sự kiện cũ |
 
 Các tình huống của `authentication`:
@@ -76,20 +75,17 @@ Từ thư mục repo, chạy `./build/seed_users`, rồi mở server:
 Client đang in JSON để quan sát request/result/event. Đợi phản hồi LOGIN trước
 khi gửi `/online`; không giả định LOGIN hoàn thành ngay khi gửi xong.
 
-## 4. Chạy thử chat riêng
+## 4. Chạy thử bạn bè và tin offline
 
-1. Đăng nhập Alice, Bob và Charlie ở ba client khác nhau.
-2. Alice dùng `/chat bob`; Bob dùng `/accept`, cả hai nhận CHAT_STARTED.
-3. Alice dùng `/msg Chào Bob!`; Bob trả lời bằng `/msg Chào Alice!`.
-   Charlie không nhận các tin này. Lời mời khác đến người đang bận trả BUSY.
-4. Alice dùng `/switch charlie`: Bob nhận CHAT_ENDED; Charlie nhận lời mời.
-   Charlie dùng `/accept`, rồi gửi tin hai chiều với Alice.
-5. Charlie dùng `/end`: cả hai vẫn online và có thể nhận lời mời mới.
-6. Thử lại rồi đóng client Charlie: Alice nhận CHAT_ENDED trước USER_OFFLINE.
-7. Thử lời mời bị từ chối, bị hủy, hoặc chờ 60 giây để nhận expired.
-
-Có thể thay một client terminal bằng GUI; xem [UI.md](UI.md). Tin riêng lưu SQLite,
-đọc lại sau đăng nhập bằng CHAT_LIST/CHAT_HISTORY. Không hỗ trợ gửi tin offline.
+1. Alice /find @bob, /add @bob khi Bob offline.
+2. Bob login, /requests, /accept <id>; quan hệ được lưu ở server.
+3. Alice /msg @bob Chào Bob; Bob trả lời bằng /msg @alice Chào Alice.
+4. Bob logout; Alice vẫn gửi được tin. Bob login, /friends lấy user_id Alice,
+   /history <alice_id> để đọc tin lúc offline. GUI tự tải khi chọn Alice.
+5. Alice kết bạn Charlie rồi gửi cho cả Bob và Charlie; mỗi người chỉ nhận tin
+   của mình. Đổi người không kết thúc hoặc hủy cuộc trò chuyện còn lại.
+6. Restart server, đăng nhập bằng trình duyệt khác: bạn bè, pending và tin đã lưu còn nguyên.
+7. Thử từ chối, yêu cầu trùng, tự kết bạn, tìm sai username và gửi khi chưa là bạn.
 
 ## 5. Chưa nghiệm thu
 
@@ -102,17 +98,9 @@ Mốc kế tiếp là M3: nhóm, lời mời nhóm, thành viên và tin nhóm.
 
 ## 6. Kiểm thử GUI bổ sung
 
-Giao diện React có 6 Node test cho bridge/framing và 11 browser test dùng
-server C++/SQLite thật. Các luồng gồm login/online/logout, hai user, ghi chú,
-mobile, lỗi đăng nhập, phiên trùng, mất kết nối, giới hạn UTF-8/XSS và độ tương
-phản của tab được chọn khi hệ điều hành dùng giao diện tối/sáng.
-Ba browser test bổ sung kiểm tra chat riêng trên desktop/mobile: mời, nhận lời,
-nhắn hai chiều, BUSY, không lộ tin cho người ngoài, kết thúc/chuyển chat, bản nháp
-riêng, từ chối/hủy và đóng tab. Hướng dẫn và phạm vi tại [UI.md](UI.md).
-Các yêu cầu chat nhóm chưa hoàn thành.
-
-Một browser test kiểm tra danh sách chat offline: vẫn hiện ở Tất cả sau cập nhật
-online, reload và đăng nhập lại; ẩn ở Online; danh sách tách theo tài khoản;
-khi peer online lại cập nhật đúng một dòng. Một browser test khác gửi 22 tin,
-kiểm tra tải lại lịch sử qua reload/login và trên context mới không có localStorage,
-phân trang, thứ tự/không trùng, đúng người gửi/người nhận và tách dữ liệu tài khoản.
+6 Node test cho bridge/framing và 11 browser test dùng C++/SQLite thật. Sáu bài
+giữ các luồng login, online, ghi chú, mật khẩu, phiên trùng, mobile, disconnect,
+byte UTF-8/XSS và độ tương phản. Năm bài mới kiểm tra tìm @username offline,
+yêu cầu nhận/đã gửi qua reload, chấp nhận/từ chối, bạn bè nhắn offline hai chiều,
+trình duyệt mới, nhiều người/không lộ tin, bản nháp riêng, Tất cả/Online,
+mobile và 22 tin/phân trang. Hướng dẫn ở [UI.md](UI.md).

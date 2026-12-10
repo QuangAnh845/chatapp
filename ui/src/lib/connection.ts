@@ -20,12 +20,14 @@ const errorMessages: Record<string, string> = {
   NOT_IMPLEMENTED: 'Tính năng này sẽ có trong phiên bản tiếp theo.',
   INVALID_REQUEST: 'Thông tin gửi lên chưa hợp lệ. Vui lòng kiểm tra lại.',
   INTERNAL_ERROR: 'Chưa thể xử lý yêu cầu lúc này. Vui lòng thử lại.',
-  BUSY: 'Người dùng đang có cuộc trò chuyện hoặc lời mời khác. Bạn thử lại sau nhé.',
+  ALREADY_FRIENDS: 'Hai bạn đã là bạn bè. Bạn có thể nhắn tin ngay.',
+  ALREADY_REQUESTED: 'Đã có yêu cầu kết bạn giữa hai người. Hãy xem danh sách lời mời.',
+  NOT_FRIENDS: 'Hai người cần kết bạn trước khi gửi tin nhắn.',
   USER_OFFLINE: 'Người dùng hiện không online. Bạn có thể mời lại khi họ kết nối.',
   SELF_TARGET: 'Bạn có thể dùng Ghi chú của tôi để nhắn cho chính mình.',
-  NOT_FOUND: 'Lời mời hoặc cuộc trò chuyện đã kết thúc. Vui lòng mời lại.',
+  NOT_FOUND: 'Không tìm thấy người dùng hoặc yêu cầu kết bạn này.',
   REQUEST_EXPIRED: 'Lời mời đã hết hạn. Bạn có thể gửi một lời mời mới.',
-  FORBIDDEN: 'Bạn không có quyền thực hiện thao tác trong cuộc trò chuyện này.',
+  FORBIDDEN: 'Bạn không có quyền xử lý yêu cầu này.',
   INVALID_STATE: 'Trạng thái cuộc trò chuyện đã thay đổi. Vui lòng thử lại.',
 }
 
@@ -127,7 +129,7 @@ export class ChatConnection {
         this.pending.delete(requestId)
         reject(new Error('Chờ phản hồi quá lâu. Hãy kết nối lại rồi thử lại.'))
         // An ambiguous state-changing timeout must not retain a hidden server session.
-        if (['LOGIN', 'LOGOUT', 'CHAT_REQUEST', 'CHAT_ACCEPT', 'CHAT_REJECT', 'CHAT_END', 'PRIVATE_MESSAGE'].includes(type)) {
+        if (['LOGIN', 'LOGOUT', 'FRIEND_REQUEST', 'FRIEND_RESPOND', 'PRIVATE_MESSAGE'].includes(type)) {
           this.ready = false
           this.socket?.close()
         }

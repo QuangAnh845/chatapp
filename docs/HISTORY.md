@@ -11,15 +11,16 @@ này chỉ từng có trong RAM nên không thể khôi phục.
 Chạy server mới rồi mở GUI, gửi tin giữa Alice và Bob. Logout hoặc tải lại,
 đăng nhập cùng tài khoản, chọn người đã chat trong **Tất cả** để đọc lại. Người
 kia offline vẫn xem được. **Xem tin nhắn cũ hơn** tải trang tiếp theo.
-Trình duyệt khác cũng đọc cùng lịch sử từ server. Lời mời và phiên chat đang
-hoạt động vẫn kết thúc khi logout/restart; gửi tin tiếp cần mời và chấp nhận lại.
+Trình duyệt khác cũng đọc cùng lịch sử từ server. Sau khi kết bạn, hai người gửi
+trực tiếp kể cả khi người kia offline; không mời chat lại hoặc kết thúc chat khi đổi người.
 
 Client terminal dùng `/chats` để lấy user_id, `/history <user_id>` để đọc trang
 mới nhất và `/history <user_id> <next_before>` để đọc trang trước. `/chats <next_after_user_id>`
 đọc thêm liên hệ nếu có nhiều hơn 50 người.
 
 Ghi chú cá nhân dùng ECHO vẫn chỉ lưu trong RAM của phiên trình duyệt.
-Chat chưa có tin nhắn chỉ nhớ liên hệ trong localStorage của trình duyệt cũ.
+Bạn bè chưa có tin nhắn vẫn được lưu trong SQLite và hiện ở Tất cả trên trình duyệt mới.
+Khi nâng cấp, các cặp có tin riêng cũ tự trở thành bạn bè; không xóa tài khoản/lịch sử.
 
 ## Schema
 
@@ -28,8 +29,8 @@ Bảng `private_messages`:
 | Cột | Mục đích |
 |---|---|
 | seq | INTEGER PRIMARY KEY AUTOINCREMENT, thứ tự/cursor lịch sử |
-| message_id | TEXT UNIQUE, tiền tố ngẫu nhiên mỗi lần chạy + bộ đếm |
-| conversation_id | ID phiên chat đã gửi tin; không dùng làm quyền đọc lịch sử |
+| message_id | TEXT UNIQUE, pm_ + 128 bit ngẫu nhiên do SQLite cấp |
+| conversation_id | dm_ + ID quan hệ bạn bè; giữ nguyên giá trị của tin cũ |
 | sender_id, recipient_id | Khóa ngoại tới users.id; hai người khác nhau |
 | text | Văn bản UTF-8, 1..4096 byte |
 | sent_at | Thời điểm server nhận yêu cầu, UTC ISO 8601 |
@@ -41,14 +42,15 @@ Không tự giới hạn thời gian lưu hoặc xóa tin trong phạm vi tính 
 
 ## Luồng ghi và I/O
 
-Vòng lặp `poll()` kiểm tra quyền/chat và tạo message_id, gửi công việc tới worker
-lịch sử qua hàng đợi giới hạn 32 công việc, gồm cả kết quả chờ lấy. Worker giữ
+Vòng lặp `poll()` kiểm tra phiên và gửi công việc tới worker qua hàng đợi
+giới hạn 32 công việc, gồm cả kết quả chờ lấy. Worker kiểm tra quan hệ bạn bè,
+không kiểm tra peer phải online. Worker giữ
 kết nối SQLite riêng, ghi bằng WAL với synchronous=FULL và báo kết quả bằng pipe
 nonblocking. Chỉ sau commit, server mới trả thành công và phát sự kiện tin nhắn.
 Lỗi ghi không phát tin và trả INTERNAL_ERROR; đầy hàng đợi trả LIMIT_EXCEEDED.
 busy_timeout là 2 giây; network loop vẫn nhận socket và trả PING/ECHO trong lúc chờ.
 
-Hàng đợi phát giữ thứ tự tin/kết thúc/offline khi một lệnh đến lúc đang ghi.
+Hàng đợi phát giữ thứ tự tin/offline khi một lệnh đến lúc đang ghi.
 Sự kiện gắn connection_id để không chuyển dữ liệu của phiên cũ sang phiên đăng
 nhập mới. Kết quả đọc đến sau logout bị bỏ ở GUI. Worker drain công việc đã nhận
 khi shutdown bình thường; server chết giữa commit và ack có thể đã lưu tin dù
@@ -61,5 +63,13 @@ dưới 64 KiB, kể cả văn bản cần escape. Cursor theo seq giữ trang �
 
 `ctest --test-dir build -R history --output-on-failure` kiểm tra lưu qua restart,
 phân quyền, cursor/byte, lỗi commit, không chặn PING, giới hạn hàng đợi và logout.
-Browser test trong `ui/e2e/private-chat.spec.ts` kiểm tra reload và trình duyệt mới,
+
+## Quan hệ bạn bè
+
+Kết bạn dùng bảng friendships và friend_requests cùng database.
+Chỉ người nhận được chấp nhận/từ chối, giao nhau/trùng chỉ có một pending. Yêu cầu
+không tự hết hạn, tối đa 50 pending liên quan mỗi user. Schema migration friends_v1
+chuyển các cặp đã có tin cũ thành bạn bè đúng một lần trong transaction. Bộ
+`friends_integration` kiểm tra quyền, offline, lưu qua restart và chuyển dữ liệu cũ.
+Browser test trong `ui/e2e/friends.spec.ts` kiểm tra reload và trình duyệt mới,
 22 tin/phân trang, người gửi/người nhận và tách tài khoản.

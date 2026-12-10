@@ -16,14 +16,14 @@ theo yêu cầu giao diện; GUI dùng chung cơ chế xác thực và online c�
 |---|---|---|
 | M0 | Yêu cầu, đặc tả giao thức, bộ khung TCP có framing, PING/ECHO và kiểm thử | Có trong bộ mã hiện tại |
 | M1 | SQLite, tài khoản mẫu, xác thực, danh sách online | Đã triển khai và kiểm thử tự động |
-| M2 | Mời chat riêng, gửi tin, kết thúc và chuyển người chat | Đã triển khai và kiểm thử TCP/CLI/GUI |
+| M2 | Tìm username, kết bạn, nhắn riêng online/offline và lịch sử | Đã triển khai và kiểm thử TCP/CLI/GUI |
 | M3 | Nhóm, lời mời, tham gia, rời và gửi tin nhóm | Chưa triển khai |
 | M4 | Heartbeat, kiểm thử đầy đủ, demo LAN và báo cáo | Chưa triển khai |
 
 PING/ECHO ở M0 dùng kiểm tra đường truyền; ECHO trả về chính client gửi,
 chưa phải chức năng chuyển tin giữa hai user. Đã có lớp lưu trữ SQLite,
 hash/xác minh mật khẩu bằng libsodium, công cụ tạo tài khoản mẫu, worker xác thực,
-quản lý phiên, LOGIN/LOGOUT, danh sách/sự kiện online và chat riêng trên terminal/GUI.
+quản lý phiên, LOGIN/LOGOUT, danh sách/sự kiện online, kết bạn và tin riêng online/offline trên terminal/GUI.
 Nhóm và heartbeat chưa được triển khai. Bằng chứng nghiệm thu M1/M2: [TEST_PLAN.md](TEST_PLAN.md).
 
 ## 3. Công nghệ và tổ chức xử lý
@@ -56,11 +56,11 @@ cụ thể khác, phải xác nhận ràng buộc đó trước khi triển khai
 | FR-01 | Đăng nhập bằng tài khoản tạo sẵn | Đúng mật khẩu được vào; sai mật khẩu bị từ chối; mật khẩu không xuất hiện trong log |
 | FR-02 | Một phiên cho mỗi tài khoản | Phiên đăng nhập thứ hai bị từ chối, phiên đầu giữ nguyên |
 | FR-03 | Danh sách user online | Sau login nhận danh sách loại chính mình; có cập nhật khi người khác login/logout/mất kết nối |
-| FR-04 | Mời trò chuyện riêng | Người nhận được chấp nhận hoặc từ chối; người offline/bận không bị mở chat mới |
-| FR-05 | Gửi nhận tin riêng | Hai client trên hai máy trao đổi được văn bản tiếng Việt; người thứ ba không nhận được |
-| FR-06 | Kết thúc chat riêng | Một bên kết thúc, cả hai nhận sự kiện và trở về rảnh; tài khoản vẫn online |
-| FR-07 | Thông báo mất kết nối | Peer được thông báo khi bên kia logout, đóng ứng dụng, lỗi socket hoặc hết heartbeat |
-| FR-08 | Chuyển người chat | A kết thúc với B rồi mời C; B nhận thông báo kết thúc; C có quyền từ chối |
+| FR-04 | Tìm bạn mới và kết bạn | Tìm chính xác @username, gửi yêu cầu, chỉ người nhận chấp nhận/từ chối; hoạt động khi offline |
+| FR-05 | Gửi nhận tin riêng | Chỉ bạn bè gửi cho nhau; người offline đọc tin đã lưu khi đăng nhập lại; người ngoài không nhận được |
+| FR-06 | Duy trì quan hệ bạn bè | Không mời chat lại; quan hệ và yêu cầu chờ giữ qua logout/restart |
+| FR-07 | Thông báo mất kết nối | Cập nhật online/offline khi logout/FIN/reset; vẫn được gửi tin cho bạn offline |
+| FR-08 | Chuyển người chat | Chọn bạn khác mà không kết thúc chat, bản nháp và tin riêng không bị lẫn |
 | FR-09 | Tạo nhóm | Người tạo trở thành thành viên và chủ nhóm; có group_id do server cấp |
 | FR-10 | Mời vào nhóm | Thành viên mời user online; chỉ người nhận được chấp nhận/từ chối |
 | FR-11 | Tham gia nhóm | Chấp nhận lời mời hợp lệ thêm đúng một thành viên; mời không đồng nghĩa tự động thêm |
@@ -77,29 +77,23 @@ cụ thể khác, phải xác nhận ràng buộc đó trước khi triển khai
 - Tài khoản lưu SQLite, mật khẩu chỉ lưu hash theo định dạng libsodium.
 - User ID lấy từ phiên đã xác thực; không nhận sender_id do client khai báo.
 - Chưa đăng nhập chỉ được dùng thao tác hạ tầng và LOGIN.
-- Logout kết thúc chat riêng, hủy lời mời liên quan, cập nhật offline và đóng socket
-  sau khi xếp phản hồi cuối vào hàng đợi gửi.
-- Đăng nhập lại nhận nhóm đang tham gia và trạng thái online hiện tại; không khôi
-  phục cuộc trò chuyện riêng đã kết thúc hoặc phát lại tin lúc offline.
+- Logout cập nhật offline và đóng socket sau khi xếp phản hồi cuối; giữ quan hệ
+  bạn bè, yêu cầu kết bạn và tin nhắn đã lưu.
+- Đăng nhập lại nhận trạng thái online, tải danh sách bạn bè/yêu cầu và đọc lịch sử.
+  Không replay sự kiện cũ. Danh sách nhóm hiện là [] cho đến khi triển khai M3.
 
-### 5.2. Chat riêng
+### 5.2. Bạn bè và chat riêng
 
-Mỗi user tối đa một cuộc trò chuyện riêng hoặc một yêu cầu chat đang chờ.
-Lời mời đang chờ giữ chỗ cho cả hai user; user khác mời một trong hai nhận BUSY.
-
-```text
-RẢNH -> CHỜ_PHẢN_HỒI -> ĐANG_CHAT -> RẢNH
-                    -> RẢNH (từ chối/hủy/hết hạn/offline)
-```
-
-- Chỉ mở chat sau khi người nhận chấp nhận; không tự động chấp nhận.
-- Lời mời hết hạn sau 60 giây nếu chưa được trả lời.
-- Người gửi được hủy lời mời đang chờ; người nhận được từ chối.
-- Hai lời mời giao nhau được xử lý theo thứ tự server nhận; yêu cầu sau nhận BUSY.
-- Chuyển chat là quy trình phía client: CHAT_END, đợi thành công, rồi CHAT_REQUEST.
-  Nếu người mới từ chối thì user vẫn ở trạng thái rảnh.
-- Thao tác kết thúc hoặc ngắt kết nối chỉ phát sự kiện kết thúc một lần.
-- User vẫn có thể nhận/gửi tin nhóm khi đang chat riêng.
+- Theo yêu cầu mới, bỏ lời mời mở chat riêng, trạng thái bận và kết thúc phiên chat.
+- Tìm chính xác username, có thể nhập @bob; GUI hiển thị Bob và @bob. Username
+  vẫn phân biệt hoa/thường như tài khoản. Tìm được cả người offline.
+- Người nhận phải chấp nhận kết bạn mới cho phép gửi tin. Không tự chấp nhận,
+  không tự kết bạn với mình. Yêu cầu trùng/giao nhau chỉ có một bản pending.
+- Kết bạn, từ chối và tin nhắn chỉ được xác nhận sau commit SQLite.
+- Quan hệ và yêu cầu kết bạn giữ qua logout/restart, không có timeout 60 giây.
+- Có thể nhắn nhiều bạn đồng thời; người nhận offline vẫn lưu được tin để đọc sau.
+- Khi nâng cấp, các cặp có lịch sử tin riêng cũ trở thành bạn bè; giữ nguyên tài khoản
+  và tin đã lưu. Chat cũ chưa có tin không được chuyển từ cache trình duyệt.
 
 ### 5.3. Nhóm và lời mời
 
@@ -115,15 +109,12 @@ RẢNH -> CHỜ_PHẢN_HỒI -> ĐANG_CHAT -> RẢNH
 
 ### 5.4. Tồn tại và bảo đảm tin nhắn
 
-- SQLite lưu tài khoản và tin nhắn chat riêng theo yêu cầu bổ sung lưu lịch sử.
-- Nhóm, thành viên, lời mời và phiên chat đang hoạt động nằm trong RAM, mất khi server restart.
-- Lịch sử tin riêng được tải lại sau login bằng CHAT_LIST/CHAT_HISTORY. Không giao tin offline
-  hoặc tự khôi phục phiên chat đang hoạt động; muốn gửi tiếp cần lời mời mới.
-- RESPONSE thành công nghĩa là server đã kiểm tra và chấp nhận xử lý;
-  không đồng nghĩa người nhận đã đọc hoặc ứng dụng người nhận đã nhận.
-- Với PRIVATE_MESSAGE, server chỉ trả thành công/phát sự kiện sau khi SQLite commit.
-- Client chỉ hiển thị tin đã gửi khi nhận sự kiện tin nhắn từ server để tránh in trùng.
-- Không tự động retry lệnh thay đổi trạng thái khi mất kết nối vì chưa có deduplication.
+- SQLite lưu tài khoản, quan hệ bạn bè, yêu cầu kết bạn và tin riêng.
+- CHAT_HISTORY đọc đúng cặp reader/peer, reader lấy từ phiên đã xác thực.
+- PRIVATE_MESSAGE chỉ được gửi giữa bạn bè và chỉ báo thành công sau commit.
+  Tick không có nghĩa người nhận đã đọc. Không có read receipt trong phạm vi này.
+- Người offline đọc lịch sử khi login; không replay sự kiện hoặc tự retry lệnh ghi.
+- Nhóm/lời mời nhóm là phần M3 tương lai. Ghi chú ECHO chỉ nằm trong phiên GUI.
 
 ## 6. Giới hạn và yêu cầu phi chức năng
 
@@ -155,42 +146,32 @@ Các timeout dùng đồng hồ monotonic:
 vượt giới hạn LOGIN trả LIMIT_EXCEEDED. Chưa có heartbeat hay giới hạn nhóm.
 Môi trường nghiệm thu là máy cục bộ/LAN. TLS không nằm trong phạm vi chính.
 
-## 7. CLI sản phẩm cuối
+## 7. CLI đã triển khai
 
 ```text
-/login alice            # nhập mật khẩu riêng, không echo ra terminal
+/login alice                 # nhập mật khẩu ở dòng riêng, không echo
+/find @bob                   # tìm cả người offline, đợi phản hồi lấy user_id
+/add @bob                    # gửi yêu cầu kết bạn
+/requests                    # xem yêu cầu đến/đã gửi
+/accept <friend_request_id>  # người nhận chấp nhận; /reject để từ chối
+/friends                     # danh sách bạn bè online/offline
+/msg @bob Xin chào!          # gửi trực tiếp, kể cả khi Bob offline
+/history <user_id> [before]  # xem tin đã lưu
 /online
-/chat bob
-/accept cr1
-/reject cr1
-/msg Xin chào
-/end
-/switch charlie
-/group-create nhom-btl
-/group-list
-/group-invite g1 bob
-/group-accept gi1
-/group-reject gi1
-/group-members g1
-/group-msg g1 Chào cả nhóm
-/group-leave g1
-/help
 /logout
-/quit
 ```
 
-CLI hiện có thêm `/login <username>`, `/logout`, `/online` bên cạnh các lệnh M0
-`/ping`, `/echo <text>`, `/raw <JSON>`, `/help`, `/quit`.
-Client in thông điệp JSON để quan sát giao thức. Mutex chống các dòng chương trình
-in chồng nhau; chưa có thư viện biên tập dòng nên thông báo vẫn có thể chen vào
-dòng người dùng đang gõ.
+Dùng /find hoặc /friends trước để phân giải username; /add và /msg cũng nhận
+user_id. /chats là alias danh sách bạn bè, hỗ trợ cursor. PING/ECHO, /raw, /help,
+/quit vẫn có. Luồng chính là nơi duy nhất ghi socket; thread nhận cập nhật map
+username/user_id dưới mutex và in phản hồi/sự kiện JSON.
 
 ## 8. Lộ trình và điều kiện hoàn thành
 
 | Tuần | Mốc | Bằng chứng hoàn thành |
 |---|---|---|
 | 1 | M0 | Build và CTest qua; nhiều client PING/ECHO; xử lý tách/gộp frame |
-| 2 | M1 + M2 | A/B/C đăng nhập, xem online, chat A-B rồi chuyển A-C |
+| 2 | M1 + M2 | A/B/C đăng nhập, xem online, kết bạn A-B/A-C rồi nhắn hai người, gồm lúc offline |
 | 3 | M3 + phần heartbeat của M4 | Nhóm ba người, từ chối/chấp nhận, rời nhóm, timeout khi mất mạng |
 | 4 | M4 | Kiểm thử lỗi/đồng thời/tải, demo hai máy, báo cáo và hướng dẫn đầy đủ |
 
@@ -199,16 +180,16 @@ Ghi số request chấp nhận, số sự kiện giao được, độ trễ và 
 Kiểm thử M0 hiện chạy 20 client x 25 ECHO để kiểm tra routing và tính đồng thời;
 không được dùng kết quả đó thay cho kết quả tải chat cuối cùng.
 
-Kịch bản nghiệm thu cuối: đăng nhập A/B/C, chat riêng và chuyển người, tạo nhóm
+Kịch bản nghiệm thu cuối: đăng nhập A/B/C, kết bạn, chat riêng online/offline và chuyển người, tạo nhóm
 và mời, từ chối rồi mời lại, gửi nhóm, rời nhóm, kill một client, ngắt mạng để thử
 heartbeat, chạy thử tải. Báo cáo chỉ rõ nơi dùng thread, multiplexing, nonblocking
 I/O và cách xử lý partial read/write.
 
 ## 9. Ngoài phạm vi
 
-Đăng ký tài khoản, file/ảnh, lịch sử, tin offline, đã đọc/đang nhập,
-gọi thoại/video, đồng bộ nhiều thiết bị, khôi phục sau restart và triển khai Internet.
+Đăng ký tài khoản, file/ảnh, đã đọc/đang nhập, gọi thoại/video,
+nhiều phiên đồng thời cho một tài khoản và triển khai Internet.
 Không thêm các phần này trước khi hoàn thành và kiểm thử toàn bộ yêu cầu bắt buộc.
 
-GUI React được bổ sung theo yêu cầu riêng, phục vụ các chức năng đã có của M1.
+GUI React phục vụ đăng nhập, online, bạn bè và tin riêng online/offline đã có của M1/M2.
 Ghi chú cá nhân dùng ECHO và bộ nhớ phiên, không thay thế chat riêng của M2.

@@ -26,9 +26,9 @@ server C++, tài khoản SQLite và giao thức chat.
 - `/online`, snapshot sau login và sự kiện `USER_ONLINE`/`USER_OFFLINE`.
 - Giao diện sáng tham khảo Messenger/Zalo, nút Liquid Glass, hỗ trợ màn hình nhỏ.
 - GUI đăng nhập/online/logout qua server C++ thật; ghi chú cá nhân trong phiên.
-- Chat riêng: mời, chấp nhận/từ chối, hủy lời mời và tự hết hạn sau 60 giây.
-- Gửi/nhận tin UTF-8, kết thúc, chuyển người chat, thông báo logout/ngắt kết nối.
-- Tab Tất cả giữ người đã chat khi offline và khi đăng nhập lại trên cùng trình duyệt.
+- Tìm @username, gửi/chấp nhận/từ chối kết bạn, giữ quan hệ qua logout/restart.
+- Bạn bè gửi/nhận tin UTF-8, kể cả khi người nhận offline; đổi người chat trực tiếp.
+- Tab Tất cả giữ bạn bè online/offline, kể cả trên trình duyệt khác.
 - Tin nhắn riêng lưu SQLite ở server; xem lại sau reload, logout, restart server
   hoặc trên trình duyệt khác. Có nút tải thêm tin cũ và kiểm tra quyền từng tài khoản.
 
@@ -106,10 +106,9 @@ npm start
 ```
 
 Yêu cầu Node.js >= 22.12. Mở **http://localhost:5173**, đăng nhập `alice` với
-mật khẩu demo `Chatapp123!`. Mở thêm cửa sổ bằng `bob`, chọn Bob ở Alice rồi
-bấm **Mời trò chuyện**. Bob bấm **Chấp nhận** để hai bên gửi tin.
-Nút **Kết thúc trò chuyện** dừng chat; chọn người khác rồi bấm **Chuyển cuộc trò chuyện**
-để kết thúc chat hiện tại và gửi lời mời mới. Mỗi user có một chat hoặc lời mời chờ.
+mật khẩu demo `Chatapp123!`. Bấm **Tìm bạn mới**, tìm `@bob`, bấm **Kết bạn**.
+Bob đăng nhập và **Chấp nhận kết bạn**. Hai người có thể nhắn trực tiếp, kể cả khi
+người kia offline. Chọn bạn khác để đổi cuộc trò chuyện, không cần mời/kết thúc chat.
 Xem [hướng dẫn giao diện](docs/UI.md) để chạy dev, đổi cổng và kiểm thử trình duyệt.
 
 ## Chạy client terminal
@@ -144,13 +143,14 @@ RESPONSE của LOGIN. Mật khẩu không hiển thị khi gõ. Sau đó dùng:
 
 - `/login <username>`: nhập mật khẩu riêng và đăng nhập.
 - `/online`: xem các user khác đang online, sắp theo username.
-- `/chat <username>`: mời user online trò chuyện.
-- `/accept [chat_request_id]`, `/reject [chat_request_id]`: phản hồi lời mời nhận được.
-- `/msg <text>`: gửi tin vào cuộc chat đang hoạt động.
-- `/end`: kết thúc chat hoặc hủy/từ chối lời mời hiện tại; tài khoản vẫn online.
-- `/switch <username>`: đợi kết thúc chat/lời mời hiện tại rồi mới mời người khác.
-- `/chats [after_user_id]`: danh sách người có tin nhắn đã lưu; dùng cursor trong kết quả để tải trang tiếp.
-- `/history <user_id> [before]`: lịch sử với user đó; dùng `next_before` để xem tin cũ hơn.
+- `/find <@username>`: tìm chính xác username, kể cả người offline.
+- `/add <@username hoặc user_id>`: gửi yêu cầu kết bạn, sau khi /find để lấy ID.
+- `/requests`: xem yêu cầu kết bạn đến và đã gửi.
+- `/accept <id>`, `/reject <id>`: chấp nhận/từ chối yêu cầu nhận được.
+- `/friends`: tải danh sách bạn bè; /msg có thể dùng username sau lệnh này.
+- `/msg <@username hoặc user_id> <text>`: gửi trực tiếp cho bạn bè online/offline.
+- `/chats [after_user_id]`: alias danh sách bạn bè, có phân trang.
+- `/history <user_id> [before]`: lịch sử; dùng next_before để xem tin cũ hơn.
 - `/logout`: đăng xuất và đóng client sau khi nhận phản hồi.
 - `/ping`: server phản hồi `pong: true`.
 - `/echo <text>`: server trả lại nội dung đã gửi.
@@ -176,7 +176,7 @@ Sau khi build:
 ctest --test-dir build --output-on-failure
 ```
 
-Mười bộ kiểm thử gồm:
+Chín bộ kiểm thử gồm:
 
 - `sessions`: vòng đời phiên, từ chối trùng tài khoản, bỏ qua kết quả của phiên cũ.
 - `auth_worker`: giới hạn 32 công việc, pipe thông báo và lỗi khởi động database.
@@ -188,9 +188,8 @@ Mười bộ kiểm thử gồm:
   khoản thiếu, rollback khi lỗi và kiểm tra tính toàn vẹn dữ liệu.
 - `authentication`: 11 tình huống đăng nhập/online/logout thực tế và kiểm tra nhập
   ẩn mật khẩu bằng pseudo-terminal, kể cả khi Ctrl+C hoặc server ngắt.
-- `private_chat`: quyền tham gia, giữ chỗ, hết hạn đúng 60 giây và giải phóng khi ngắt.
-- `private_chat_integration`: 8 tình huống TCP/CLI, gồm chat hai chiều, cách ly
-  người ngoài, lời mời đua nhau, chuyển chat, lỗi đầu vào, logout và reset socket.
+- `friends_integration`: 7 tình huống TCP/CLI cho tìm offline, kết bạn qua restart,
+  quyền, yêu cầu giao nhau, nhiều bạn, chuyển dữ liệu cũ và gửi offline từ terminal.
 - `history_integration`: lưu qua restart, phân quyền, phân trang theo byte,
   lỗi ghi, PING khi database bận, giới hạn hàng đợi và logout khi đang ghi.
 

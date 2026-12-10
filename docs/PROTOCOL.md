@@ -7,7 +7,7 @@ Tài liệu này là hợp đồng giao tiếp cho sản phẩm cuối trong
 
 - **M0, đã chạy:** kết nối, HELLO, client PING, ECHO, RESPONSE, ERROR và framing.
 - **M1, đã chạy:** LOGIN, LOGOUT, ONLINE_LIST và sự kiện online/offline.
-- **M2, đã chạy:** yêu cầu chat riêng, chấp nhận/từ chối, tin riêng, kết thúc.
+- **M2, đã chạy:** tìm username, kết bạn, nhắn riêng online/offline và lịch sử SQLite.
 - **M3, chưa làm:** nhóm, lời mời, thành viên và tin nhóm.
 - **M4, chưa làm:** server PING và client PONG cho heartbeat.
 
@@ -123,8 +123,9 @@ phải offset để phát lại sau reconnect. HELLO luôn có event_id `hello`,
 cho mỗi kết nối. Các event nghiệp vụ dùng ID tăng dần do server cấp.
 
 ID user/group/chat/request/invite/message đều là chuỗi opaque. Client không
-phân tích prefix hoặc tự tạo ID nghiệp vụ. ID tạm thời chỉ có ý nghĩa trong một
-lần chạy server; timestamp dùng UTC ISO 8601, ví dụ `2026-12-10T04:00:00Z`.
+phân tích prefix hoặc tự tạo ID nghiệp vụ. ID bạn bè, yêu cầu kết bạn và tin đã lưu
+giữ qua restart; request_id và event_id chỉ dùng đối chiếu phiên. Timestamp dùng
+UTC ISO 8601, ví dụ `2026-12-10T04:00:00Z`.
 
 ## 4. Kết nối và thao tác hạ tầng
 
@@ -139,9 +140,9 @@ Gửi ngay sau accept, trước các phản hồi khác:
   "event_id": "hello",
   "payload": {
     "server": "chatapp",
-    "stage": "private_chat",
+    "stage": "friends",
     "max_payload_bytes": 65536,
-    "implemented_operations": ["PING", "ECHO", "LOGIN", "LOGOUT", "ONLINE_LIST", "CHAT_REQUEST", "CHAT_ACCEPT", "CHAT_REJECT", "PRIVATE_MESSAGE", "CHAT_END", "CHAT_LIST", "CHAT_HISTORY"]
+    "implemented_operations": ["PING", "ECHO", "LOGIN", "LOGOUT", "ONLINE_LIST", "USER_SEARCH", "FRIEND_REQUEST", "FRIEND_RESPOND", "FRIEND_REQUESTS", "FRIEND_LIST", "PRIVATE_MESSAGE", "CHAT_LIST", "CHAT_HISTORY"]
   }
 }
 ```
@@ -213,106 +214,65 @@ reason offline: `logout`, `connection_closed`, `socket_error`, `heartbeat_timeou
 `slow_consumer`, `protocol_error`. Khi server chết, không bảo đảm phát được event;
 client phải tự xử lý socket đóng/lỗi.
 
-## 6. Chat riêng — M2
+## 6. Bạn bè và tin riêng — M2
 
-Điều kiện chung: đã đăng nhập; tối đa một chat đang hoạt động hoặc một yêu cầu
-đang chờ cho mỗi user. Yêu cầu chờ giữ chỗ cả hai bên trong 60 giây.
-
-| Request | Payload bắt buộc | Result | Lỗi nghiệp vụ chính |
-|---|---|---|---|
-| CHAT_REQUEST | target_user_id | chat_request_id, expires_at | SELF_TARGET, USER_OFFLINE, BUSY |
-| CHAT_ACCEPT | chat_request_id | conversation_id | NOT_FOUND, FORBIDDEN, REQUEST_EXPIRED, INVALID_STATE |
-| CHAT_REJECT | chat_request_id | `{}` | NOT_FOUND, FORBIDDEN, REQUEST_EXPIRED |
-| PRIVATE_MESSAGE | conversation_id, text | message_id, accepted_at | NOT_FOUND, FORBIDDEN, INVALID_STATE |
-| CHAT_END | conversation_id **hoặc** chat_request_id | `{}` | NOT_FOUND, FORBIDDEN, INVALID_STATE |
-
-text là chuỗi UTF-8 1..4096 byte, không chỉ gồm các ký tự whitespace ASCII.
-CHAT_END phải có đúng một trong hai ID. Với chat_request_id, chỉ người gửi được
-hủy; người nhận dùng CHAT_REJECT. Với conversation_id, cả hai bên được kết thúc.
-
-| Event | Người nhận | Payload |
-|---|---|---|
-| CHAT_REQUESTED | Người được mời | chat_request_id, from_user: User, expires_at |
-| CHAT_REQUEST_CLOSED | Hai bên còn online | chat_request_id, reason |
-| CHAT_STARTED | Hai bên | conversation_id, users: User[2] |
-| PRIVATE_MESSAGE | Hai bên, gồm người gửi | conversation_id, message_id, sender: User, text, sent_at |
-| CHAT_ENDED | Hai bên còn online | conversation_id, ended_by: user_id hoặc null, reason |
-
-CHAT_REQUEST_CLOSED reason: `rejected`, `cancelled`, `expired` hoặc các reason offline.
-CHAT_ENDED reason: `user_ended` hoặc các reason offline. ended_by là user thực hiện
-hoặc bị ngắt; null chỉ khi không quy được cho một user cụ thể.
-
-Thứ tự xử lý:
-
-1. CHAT_REQUEST thành công: trả RESPONSE cho A, phát CHAT_REQUESTED cho B.
-2. CHAT_ACCEPT thành công: trả RESPONSE cho B, phát CHAT_STARTED cho cả hai.
-   Không phát CHAT_REQUEST_CLOSED cho lời mời đã chấp nhận.
-3. PRIVATE_MESSAGE: kiểm tra phiên/quyền/trạng thái, cấp message_id, ghi SQLite
-   trên worker; chỉ sau commit mới xếp RESPONSE rồi sự kiện tin cho cả hai.
-   Lỗi ghi trả INTERNAL_ERROR và không phát tin. Người gửi hiển thị theo sự kiện.
-4. CHAT_END: trả RESPONSE cho bên gọi rồi phát CHAT_ENDED hoặc CHAT_REQUEST_CLOSED.
-5. Client `/switch` đợi CHAT_END thành công rồi mới gửi CHAT_REQUEST mới.
-
-Khi đã hết hạn hoặc đã kết thúc, không phát lại sự kiện. Request lặp có thể nhận
-REQUEST_EXPIRED nếu bản ghi hết hạn còn được giữ ngắn hạn, hoặc NOT_FOUND nếu đã dọn.
-Implementation hiện dọn ngay khi hết hạn, nên trả NOT_FOUND. Thời hạn được kiểm
-tra bằng steady clock trong vòng lặp mạng; expires_at UTC dùng cho hiển thị.
-Server lưu tin nhắn riêng; không hỗ trợ gửi khi người nhận offline.
-
-### Lịch sử riêng — đã triển khai
-
-Đã đăng nhập mới dùng được. Reader luôn lấy từ phiên server, bỏ qua user_id/sender_id
-do client thêm. Không cần chat đang hoạt động hoặc peer online để đọc tin đã lưu.
+Luồng kết bạn thay thế hoàn toàn lời mời mở chat riêng. CHAT_REQUEST, CHAT_ACCEPT,
+CHAT_REJECT và CHAT_END đã bị bỏ, trả UNKNOWN_TYPE. Không có slot chat/bận hoặc
+thời hạn 60 giây cho yêu cầu kết bạn. Các thao tác bên dưới yêu cầu đăng nhập.
 
 | Request | Payload | Result |
 |---|---|---|
-| CHAT_LIST | after_user_id tùy chọn | users: User[], next_after_user_id: string hoặc null |
-| CHAT_HISTORY | peer_user_id, before tùy chọn | peer: User, messages: StoredMessage[], next_before: string hoặc null |
+| USER_SEARCH | username | user: User hoặc null, relationship, friend_request_id hoặc null |
+| FRIEND_REQUEST | target_user_id | friend_request_id, from_user: User, to_user: User |
+| FRIEND_RESPOND | friend_request_id, accept: boolean | friend_request_id, users: User[2] |
+| FRIEND_REQUESTS | `{}` | incoming: FriendRequest[], outgoing: FriendRequest[] |
+| FRIEND_LIST | after_user_id tùy chọn | users: User[], next_after_user_id hoặc null |
+| PRIVATE_MESSAGE | peer_user_id, text | message_id, accepted_at |
+| CHAT_LIST | after_user_id tùy chọn | Alias của FRIEND_LIST |
+| CHAT_HISTORY | peer_user_id, before tùy chọn | peer: User, messages: StoredMessage[], next_before hoặc null |
 
-CHAT_LIST chỉ trả peer đã có tin gửi/nhận với chính reader; tối đa 50 peer/trang,
-sắp theo user_id tăng dần. CHAT_HISTORY chỉ truy vấn cặp reader/peer, trả rỗng nếu
-không có tin giữa hai người. Peer không tồn tại trả NOT_FOUND. Peer là chính mình,
-ID sai kiểu/rỗng/quá 64 byte, cursor sai định dạng trả INVALID_REQUEST.
+USER_SEARCH tìm chính xác username ASCII 3..32 byte, phân biệt hoa/thường như
+LOGIN, bỏ một tiền tố @ nếu có. Không yêu cầu người được tìm online. relationship
+là self, friend, incoming, outgoing hoặc none. Không trả hash hay mật khẩu.
+FriendRequest gồm friend_request_id, from_user và to_user. ID lời mời là chuỗi số
+nguyên dương int64; chỉ người nhận được accept/reject. Người gửi không tự chấp nhận.
+Yêu cầu không tự hết hạn hoặc bị hủy khi logout. Một cặp chỉ có một yêu cầu pending;
+gửi trùng/giao nhau nhận ALREADY_REQUESTED. Đã là bạn nhận ALREADY_FRIENDS.
+Giới hạn truy vấn đếm union các yêu cầu pending của hai người: đạt 50 thì từ chối
+yêu cầu mới bằng LIMIT_EXCEEDED, do đó mỗi user có tối đa 50 pending.
+
+PRIVATE_MESSAGE kiểm tra hai người là bạn trong SQLite, không phụ thuộc online
+hoặc chat đang mở. text UTF-8 1..4096 byte, không chỉ gồm whitespace ASCII.
+Sender lấy từ phiên server; sender_id/user_id trong payload không thay đổi actor.
+Chưa kết bạn trả NOT_FRIENDS, tự gửi trả SELF_TARGET, tham số sai trả INVALID_REQUEST.
+Sau commit server mới trả RESPONSE và phát tin. Người nhận offline sẽ đọc qua
+CHAT_HISTORY sau login; không phát lại event cũ khi reconnect.
+
+| Event | Đích | Payload |
+|---|---|---|
+| FRIEND_REQUESTED | Người nhận đang online | FriendRequest |
+| FRIEND_ACCEPTED | Hai bên đang online | friend_request_id, users: User[2] |
+| FRIEND_REJECTED | Hai bên đang online | friend_request_id, users: User[2] |
+| PRIVATE_MESSAGE | Hai bên đang online, gồm sender | message_id, conversation_id, sender: User, recipient: User, text, sent_at |
+
+Friend list trả tối đa 50 user/trang theo user_id tăng dần; dùng next_after_user_id
+cho trang kế tiếp. Danh sách không chứa cờ online; đối chiếu snapshot LOGIN/ONLINE_LIST
+và USER_ONLINE/USER_OFFLINE. Chat chưa có tin vẫn nằm trong danh sách bạn bè.
 
 StoredMessage gồm history_id, message_id, conversation_id, sender: User, text, sent_at.
-Mỗi trang tối đa 20 tin và khoảng 48 KB JSON dữ liệu tin, luôn dưới frame 64 KiB.
-Tin trong trang theo thứ tự cũ → mới. before là chuỗi số nguyên dương int64,
-loại bản ghi có history_id bằng hoặc lớn hơn cursor. next_before là ID cũ nhất
-của trang nếu còn tin cũ hơn, null nếu đã hết. message_id có tiền tố ngẫu nhiên
-mỗi lần chạy server để không trùng qua restart. Xem [HISTORY.md](HISTORY.md).
+Lịch sử chỉ truy vấn cặp reader/peer, reader lấy từ phiên đã xác thực. Không có tin
+giữa hai người trả mảng rỗng; không đọc được tin peer gửi cho người thứ ba.
+Peer không tồn tại trả NOT_FOUND. before là chuỗi số nguyên dương int64, lấy các
+history_id nhỏ hơn cursor. Mỗi trang tối đa 20 tin và 48000 byte JSON dữ liệu tin,
+theo thứ tự cũ → mới, luôn dưới frame 64 KiB. next_before là ID tin cũ nhất nếu còn
+trang trước, null nếu hết. Tin mới không làm thay đổi trang cũ. message_id ngẫu nhiên
+do SQLite cấp; conversation_id mới là dm_ + ID quan hệ bạn bè, ổn định qua restart.
 
-Worker lịch sử có tối đa 32 công việc gồm cả kết quả chờ lấy. Đầy trả LIMIT_EXCEEDED.
-Vòng lặp mạng giữ thứ tự phản hồi/sự kiện nghiệp vụ khi chờ commit, kể cả khi
-CHAT_END/LOGOUT đến ngay sau gửi tin; PING/ECHO vẫn trả trực tiếp. Đích phát sự kiện
-được gắn với connection_id tại lúc xử lý, không chuyển sự kiện cũ sang phiên mới.
-
-Ví dụ request gửi tin:
-
-```json
-{
-  "version": 1,
-  "type": "PRIVATE_MESSAGE",
-  "request_id": "req-12",
-  "payload": {"conversation_id": "c1", "text": "Chào Bob!"}
-}
-```
-
-Ví dụ sự kiện server gửi cả hai bên:
-
-```json
-{
-  "version": 1,
-  "type": "PRIVATE_MESSAGE",
-  "event_id": "ev-22",
-  "payload": {
-    "conversation_id": "c1",
-    "message_id": "m1",
-    "sender": {"user_id": "u1", "username": "alice"},
-    "text": "Chào Bob!",
-    "sent_at": "2026-12-10T04:00:00Z"
-  }
-}
-```
+Worker SQLite xử lý tuần tự, tối đa 32 công việc gồm cả kết quả chờ lấy; đầy trả
+LIMIT_EXCEEDED. Lỗi ghi trả INTERNAL_ERROR và không phát sự kiện. Phản hồi/sự kiện
+nghiệp vụ giữ thứ tự trong lúc đợi commit; PING/ECHO vẫn trả trực tiếp. Snapshot
+connection_id ngăn sự kiện của công việc cũ rơi vào phiên mới; phiên mới đọc trạng
+thái từ SQLite. Xem [HISTORY.md](HISTORY.md).
 
 ## 7. Nhóm — M3
 
@@ -377,9 +337,11 @@ tin được xử lý sau GROUP_LEAVE không được đưa vào hàng đợi đ
 | ALREADY_ONLINE | Tài khoản có phiên khác | M1 |
 | ALREADY_AUTHENTICATED | Phiên hiện tại đã đăng nhập | M1 |
 | AUTH_IN_PROGRESS | Worker đang xác thực phiên này | M1 |
-| USER_OFFLINE | Người nhận không online ở thời điểm xử lý | M2/M3 |
-| SELF_TARGET | Tự mời chat riêng | M2 |
-| BUSY | Một bên đang có chat/yêu cầu chờ khác | M2 |
+| USER_OFFLINE | Người nhận lời mời nhóm không online (đặc tả tương lai) | M3 |
+| SELF_TARGET | Tự kết bạn hoặc tự gửi tin riêng | M2 |
+| NOT_FRIENDS | Hai người chưa kết bạn, không được gửi tin riêng | M2 |
+| ALREADY_FRIENDS | Hai người đã là bạn bè | M2 |
+| ALREADY_REQUESTED | Cặp đã có một yêu cầu kết bạn pending | M2 |
 | NOT_FOUND | ID không tồn tại hoặc đã bị dọn | M2/M3 |
 | FORBIDDEN | Không có quyền trên chat/nhóm/lời mời | M2/M3 |
 | INVALID_STATE | Thao tác không phù hợp trạng thái hiện tại | M2/M4 |
@@ -393,19 +355,14 @@ tin được xử lý sau GROUP_LEAVE không được đưa vào hàng đợi đ
 đã triển khai → xác thực → tham số → quyền/trạng thái → xử lý.
 M1/M2 đã chạy; thao tác chat nhóm M3 và heartbeat M4 vẫn trả NOT_IMPLEMENTED.
 
-## 9. Tình huống đồng thời và kết nối lại
+## 9. Đồng thời, offline và reconnect
 
-Luồng mạng tuần tự hóa việc thay đổi trạng thái. Thao tác nào được xử lý trước
-quyết định kết quả; không dùng timestamp do client gửi để phân xử.
-
-- Peer offline trước khi xử lý CHAT_REQUEST: USER_OFFLINE.
-- Peer offline sau khi chat đã mở: CHAT_ENDED và USER_OFFLINE.
-- Hai bên cùng kết thúc: thay đổi trạng thái một lần; lệnh sau NOT_FOUND/INVALID_STATE.
-- User rời nhóm trước khi tin nhóm được xử lý: không được gửi hoặc nhận tin đó.
-- Socket đóng khi response đã xếp hàng: kết quả có thể không tới client.
-- Worker login trả muộn: chỉ áp dụng nếu cùng connection_id còn tồn tại và đang chờ auth.
-- Reconnect là phiên mới: phải LOGIN lại, không khôi phục phiên chat đang hoạt động
-  hoặc replay event; dùng CHAT_LIST/CHAT_HISTORY để đọc tin đã lưu.
-
-Không cam kết giao đúng một lần khi đứt mạng. Nếu cần trạng thái delivered/read
-hoặc retry an toàn trong tương lai, phải bổ sung ACK và deduplication riêng.
+- Worker SQLite tuần tự hóa ghi; hai yêu cầu kết bạn giao nhau chỉ tạo một pending.
+- Accept/reject lặp trả NOT_FOUND sau khi đã xử lý; không phát sự kiện hai lần.
+- Nhiều bạn bè có thể gửi tin đồng thời, không phải kết thúc một cuộc chat để đổi người.
+- Logout/FIN/reset phát USER_OFFLINE; quan hệ bạn bè, yêu cầu chờ và tin đã lưu vẫn giữ.
+- Gửi tin ngay trước LOGOUT: công việc đã nhận được commit trước xác nhận và trước
+  sự kiện offline cho peer. Kết nối logout chờ phản hồi đang pending trước khi đóng.
+- Reconnect phải LOGIN lại, tải FRIEND_LIST/FRIEND_REQUESTS và CHAT_HISTORY. Không
+  tự retry ghi khi chưa biết kết quả vì chưa có deduplication/exactly-once.
+- Heartbeat cho mất mạng im lặng vẫn thuộc M4 chưa triển khai.
