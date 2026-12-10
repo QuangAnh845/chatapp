@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChatConnection, friendlyError, type LoginResult, type User } from '@/lib/connection'
+import { loadConversationContacts, rememberConversationContact } from '@/lib/conversation-contacts'
 
 export type Person = User & { online: boolean }
 export type Note = { id: string; text: string; time: string; status: 'sending' | 'sent' | 'failed'; mine?: boolean; system?: boolean }
@@ -64,6 +65,8 @@ export function useChat() {
         const users = message.payload.users as User[]
         const peer = users.find(person => person.user_id !== identity.current?.user_id)
         if (!peer || !identity.current) return
+        rememberConversationContact(identity.current.user_id, peer)
+        setPeople(current => ({ ...current, [peer.user_id]: { ...peer, online: true } }))
         const next = { id: String(message.payload.conversation_id), peer }
         conversations.current.set(next.id, peer)
         activeRef.current = next
@@ -133,7 +136,10 @@ export function useChat() {
     try {
       await connection.connect()
       const result = await connection.request<LoginResult>('LOGIN', { username, password })
-      setPeople(Object.fromEntries(result.online_users.map(person => [person.user_id, { ...person, online: true }])))
+      setPeople(Object.fromEntries([
+        ...loadConversationContacts(result.user.user_id).map(person => [person.user_id, { ...person, online: false }] as const),
+        ...result.online_users.map(person => [person.user_id, { ...person, online: true }] as const),
+      ]))
       setNotes([])
       clearPrivate()
       identity.current = result.user
