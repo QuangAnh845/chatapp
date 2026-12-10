@@ -6,6 +6,7 @@ M0 và M1 đã có server `poll()`/nonblocking, client nhận trên thread riên
 SQLite/libsodium, xác thực qua worker, quản lý phiên và danh sách online.
 Các thao tác chạy được: PING, ECHO, LOGIN, LOGOUT và ONLINE_LIST.
 Chat riêng, nhóm và heartbeat chưa triển khai. ECHO chỉ trả về chính người gửi.
+Ngoài client terminal, có giao diện React dùng chung server C++; xem [UI.md](UI.md).
 
 Yêu cầu sản phẩm: [REQUIREMENTS.md](REQUIREMENTS.md).
 Giao thức đầy đủ và trạng thái triển khai: [PROTOCOL.md](PROTOCOL.md).

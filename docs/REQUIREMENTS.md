@@ -3,8 +3,9 @@
 ## 1. Mục tiêu
 
 Ứng dụng chat phục vụ bài tập lớn môn Lập trình mạng, do một người phát triển.
-Sản phẩm cuối gồm một server và nhiều client terminal, chạy trên Linux/Ubuntu
-WSL2, trao đổi văn bản UTF-8 qua TCP socket POSIX bằng C++17.
+Sản phẩm gồm server và client terminal C++17 chạy trên Linux/Ubuntu WSL2,
+trao đổi UTF-8 qua TCP socket POSIX. Đã bổ sung GUI React và bridge WebSocket–TCP
+theo yêu cầu giao diện; GUI dùng chung cơ chế xác thực và online của server C++.
 
 Ưu tiên đúng nghiệp vụ, xử lý lỗi mạng và giải thích được các kỹ thuật đã học.
 Đây là phạm vi đã chọn để triển khai, không phải danh sách phương án cần chọn lại.
@@ -37,7 +38,7 @@ chưa được triển khai. Bằng chứng nghiệm thu M1: [TEST_PLAN.md](TEST
 | JSON | nlohmann/json, gói hệ thống `nlohmann-json3-dev` |
 | Dữ liệu tài khoản | SQLite, password hash Argon2id bằng libsodium |
 | Xác thực ở M1 | Một worker; hàng đợi kết quả và pipe đánh thức vòng lặp mạng |
-| Giao diện | Terminal; chưa làm GUI |
+| Giao diện | Terminal và React 19/Tailwind CSS 4/Liquid Glass qua bridge cục bộ |
 | Kiểm thử | CTest, C++ và Python standard library |
 
 Luồng mạng server là nơi duy nhất sửa trạng thái online, chat riêng và nhóm,
@@ -203,6 +204,9 @@ I/O và cách xử lý partial read/write.
 
 ## 9. Ngoài phạm vi
 
-Đăng ký tài khoản, GUI/web, file/ảnh, lịch sử, tin offline, đã đọc/đang nhập,
+Đăng ký tài khoản, file/ảnh, lịch sử, tin offline, đã đọc/đang nhập,
 gọi thoại/video, đồng bộ nhiều thiết bị, khôi phục sau restart và triển khai Internet.
 Không thêm các phần này trước khi hoàn thành và kiểm thử toàn bộ yêu cầu bắt buộc.
+
+GUI React được bổ sung theo yêu cầu riêng, phục vụ các chức năng đã có của M1.
+Ghi chú cá nhân dùng ECHO và bộ nhớ phiên, không thay thế chat riêng của M2.
