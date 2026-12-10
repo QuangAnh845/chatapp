@@ -1,11 +1,12 @@
-# Build, chạy và kiểm thử M1
+# Build, chạy và kiểm thử M1/M2
 
 ## 1. Mốc hiện tại
 
 M0 và M1 đã có server `poll()`/nonblocking, client nhận trên thread riêng,
 SQLite/libsodium, xác thực qua worker, quản lý phiên và danh sách online.
-Các thao tác chạy được: PING, ECHO, LOGIN, LOGOUT và ONLINE_LIST.
-Chat riêng, nhóm và heartbeat chưa triển khai. ECHO chỉ trả về chính người gửi.
+Các thao tác chạy được: PING, ECHO, LOGIN, LOGOUT, ONLINE_LIST, CHAT_REQUEST,
+CHAT_ACCEPT, CHAT_REJECT, PRIVATE_MESSAGE và CHAT_END.
+Nhóm và heartbeat chưa triển khai. ECHO chỉ trả về chính người gửi.
 Ngoài client terminal, có giao diện React dùng chung server C++; xem [UI.md](UI.md).
 
 Yêu cầu sản phẩm: [REQUIREMENTS.md](REQUIREMENTS.md).
@@ -48,6 +49,9 @@ CTest chạy:
   rollback khi lỗi giữa chừng, unique username, đường dẫn mặc định và đầu vào lỗi.
 - `authentication`: 11 tình huống đăng nhập và presence; kiểm tra client bằng
   pseudo-terminal để xác nhận ẩn mật khẩu và khôi phục echo khi thoát/ngắt.
+- `private_chat`: quyền, giữ chỗ, hết hạn sau 60 giây và dọn chat/lời mời khi ngắt.
+- `private_chat_integration`: 8 tình huống TCP/CLI chat riêng, cách ly người ngoài,
+  từ chối/hủy/chuyển chat, tranh chấp lời mời, logout/reset và kiểm tra đầu vào.
 
 Script test tự khởi động và dọn server/client, không dùng cổng cố định hay thư viện pip.
 
@@ -177,4 +181,4 @@ tests/              Unit test C++ và integration test Python
 docs/               Yêu cầu, giao thức, hướng dẫn này
 ```
 
-Xem [TEST_PLAN.md](TEST_PLAN.md) để biết các tình huống đã kiểm tra ở M1.
+Xem [TEST_PLAN.md](TEST_PLAN.md) để biết các tình huống đã kiểm tra ở M1/M2.

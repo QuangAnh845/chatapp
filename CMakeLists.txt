@@ -46,7 +46,11 @@ target_link_libraries(chat_auth PUBLIC chat_common chat_sessions chat_accounts T
 target_compile_options(chat_auth PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(chat_server server/main.cpp)
-target_link_libraries(chat_server PRIVATE chat_auth)
+add_library(chat_private server/private_chat/private_chat.cpp)
+target_include_directories(chat_private PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(chat_private PUBLIC chat_common)
+target_compile_options(chat_private PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(chat_server PRIVATE chat_auth chat_private)
 target_compile_options(chat_server PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(chat_client client/main.cpp)
@@ -55,6 +59,10 @@ target_compile_options(chat_client PRIVATE -Wall -Wextra -Wpedantic)
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(private_chat_tests tests/private_chat_tests.cpp)
+    target_link_libraries(private_chat_tests PRIVATE chat_private)
+    target_compile_options(private_chat_tests PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME private_chat COMMAND private_chat_tests)
     add_executable(auth_worker_tests tests/auth_worker_tests.cpp)
     target_link_libraries(auth_worker_tests PRIVATE chat_auth)
     target_compile_options(auth_worker_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -92,4 +100,9 @@ if(BUILD_TESTING)
             --server $<TARGET_FILE:chat_server> --client $<TARGET_FILE:chat_client>
             --seed $<TARGET_FILE:seed_users>)
     set_tests_properties(authentication PROPERTIES TIMEOUT 45)
+    add_test(NAME private_chat_integration
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/private_chat_integration.py
+            --server $<TARGET_FILE:chat_server> --client $<TARGET_FILE:chat_client>
+            --seed $<TARGET_FILE:seed_users>)
+    set_tests_properties(private_chat_integration PROPERTIES TIMEOUT 60)
 endif()

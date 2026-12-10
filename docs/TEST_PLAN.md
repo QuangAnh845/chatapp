@@ -1,10 +1,10 @@
-# Kiểm thử và nghiệm thu M1
+# Kiểm thử và nghiệm thu M1/M2
 
 ## 1. Phạm vi hiện tại
 
 M0 và M1: TCP framing, tài khoản, đăng nhập, quản lý phiên, logout và danh sách
-online. Chat riêng, chat nhóm, heartbeat, demo hai máy và đo tải chat cuối cùng
-chưa có trong kết quả nghiệm thu này.
+online; M2 bổ sung chat riêng, lời mời, kết thúc và chuyển người chat.
+Chat nhóm, heartbeat, demo hai máy và đo tải chat cuối cùng chưa được nghiệm thu.
 
 Chạy từ Ubuntu/WSL2 sau khi build:
 
@@ -26,6 +26,8 @@ khi chạy. Không ghi vào database demo và không cần server đang mở s�
 | sessions | Chuyển trạng thái, trùng tài khoản, loại chính mình khỏi online, close nhiều lần, connection_id cũ không chiếm phiên mới |
 | auth_worker | Chỉ nhận tối đa 32 công việc gồm cả kết quả chờ lấy; nhận đủ từng kết quả qua pipe; lấy kết quả giải phóng chỗ; lỗi database startup được truyền về |
 | authentication | 11 tình huống TCP/pseudo-terminal bên dưới |
+| private_chat | Quyền chấp nhận/từ chối, một chat/lời mời mỗi người, hết hạn ở mốc 60 giây bằng đồng hồ truyền vào, dọn đúng một lần khi ngắt |
+| private_chat_integration | 8 tình huống TCP/CLI: tin hai chiều UTF-8 và không lộ người ngoài; hủy/từ chối/quyền; lời mời đua nhau/BUSY; kết thúc/chuyển chat; đầu vào và 4096 byte; reset/logout; ngắt lúc chờ; lệnh terminal thật |
 
 Các tình huống của `authentication`:
 
@@ -73,20 +75,37 @@ Từ thư mục repo, chạy `./build/seed_users`, rồi mở server:
 Client đang in JSON để quan sát request/result/event. Đợi phản hồi LOGIN trước
 khi gửi `/online`; không giả định LOGIN hoàn thành ngay khi gửi xong.
 
-## 4. Chưa nghiệm thu
+## 4. Chạy thử chat riêng
 
-- FR-04 trở đi: chat riêng, kết thúc/chuyển chat, nhóm và lời mời.
+1. Đăng nhập Alice, Bob và Charlie ở ba client khác nhau.
+2. Alice dùng `/chat bob`; Bob dùng `/accept`, cả hai nhận CHAT_STARTED.
+3. Alice dùng `/msg Chào Bob!`; Bob trả lời bằng `/msg Chào Alice!`.
+   Charlie không nhận các tin này. Lời mời khác đến người đang bận trả BUSY.
+4. Alice dùng `/switch charlie`: Bob nhận CHAT_ENDED; Charlie nhận lời mời.
+   Charlie dùng `/accept`, rồi gửi tin hai chiều với Alice.
+5. Charlie dùng `/end`: cả hai vẫn online và có thể nhận lời mời mới.
+6. Thử lại rồi đóng client Charlie: Alice nhận CHAT_ENDED trước USER_OFFLINE.
+7. Thử lời mời bị từ chối, bị hủy, hoặc chờ 60 giây để nhận expired.
+
+Có thể thay một client terminal bằng GUI; xem [UI.md](UI.md). Lịch sử chỉ giữ
+trong phiên trình duyệt, không có tin offline hoặc khôi phục sau đăng nhập lại.
+
+## 5. Chưa nghiệm thu
+
+- FR-09 trở đi: nhóm và lời mời nhóm.
 - Mất mạng im lặng: cần heartbeat ở M4. M1 xử lý FIN, reset và các lỗi socket đã phát hiện.
 - Hai máy khác nhau trong LAN, firewall và chế độ mạng WSL2.
 - Hiệu năng, độ trễ và tải của tính năng chat thực tế.
 
-Mốc kế tiếp là M2: triển khai chat riêng dựa trên SessionRegistry và giao thức đã chốt.
+Mốc kế tiếp là M3: nhóm, lời mời nhóm, thành viên và tin nhóm.
 
-## 5. Kiểm thử GUI bổ sung
+## 6. Kiểm thử GUI bổ sung
 
-Giao diện React có 6 Node test cho bridge/framing và 6 browser test dùng
+Giao diện React có 6 Node test cho bridge/framing và 9 browser test dùng
 server C++/SQLite thật. Các luồng gồm login/online/logout, hai user, ghi chú,
 mobile, lỗi đăng nhập, phiên trùng, mất kết nối, giới hạn UTF-8/XSS và độ tương
 phản của tab được chọn khi hệ điều hành dùng giao diện tối/sáng.
-Hướng dẫn và phạm vi tại [UI.md](UI.md). Đây là kiểm thử GUI cho chức năng M1;
-không đánh dấu các yêu cầu chat riêng/nhóm là đã hoàn thành.
+Ba browser test bổ sung kiểm tra chat riêng trên desktop/mobile: mời, nhận lời,
+nhắn hai chiều, BUSY, không lộ tin cho người ngoài, kết thúc/chuyển chat, bản nháp
+riêng, từ chối/hủy và đóng tab. Hướng dẫn và phạm vi tại [UI.md](UI.md).
+Các yêu cầu chat nhóm chưa hoàn thành.

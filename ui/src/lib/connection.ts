@@ -2,6 +2,7 @@ export type User = { user_id: string; username: string }
 export type WireMessage = {
   type: string
   request_id?: string | null
+  event_id?: string
   payload: Record<string, unknown>
 }
 export type LoginResult = { user: User; online_users: User[]; groups: unknown[] }
@@ -17,6 +18,13 @@ const errorMessages: Record<string, string> = {
   NOT_IMPLEMENTED: 'Tính năng này sẽ có trong phiên bản tiếp theo.',
   INVALID_REQUEST: 'Thông tin gửi lên chưa hợp lệ. Vui lòng kiểm tra lại.',
   INTERNAL_ERROR: 'Chưa thể xử lý yêu cầu lúc này. Vui lòng thử lại.',
+  BUSY: 'Người dùng đang có cuộc trò chuyện hoặc lời mời khác. Bạn thử lại sau nhé.',
+  USER_OFFLINE: 'Người dùng hiện không online. Bạn có thể mời lại khi họ kết nối.',
+  SELF_TARGET: 'Bạn có thể dùng Ghi chú của tôi để nhắn cho chính mình.',
+  NOT_FOUND: 'Lời mời hoặc cuộc trò chuyện đã kết thúc. Vui lòng mời lại.',
+  REQUEST_EXPIRED: 'Lời mời đã hết hạn. Bạn có thể gửi một lời mời mới.',
+  FORBIDDEN: 'Bạn không có quyền thực hiện thao tác trong cuộc trò chuyện này.',
+  INVALID_STATE: 'Trạng thái cuộc trò chuyện đã thay đổi. Vui lòng thử lại.',
 }
 
 export function friendlyError(code: string) {
@@ -116,8 +124,11 @@ export class ChatConnection {
       const timer = setTimeout(() => {
         this.pending.delete(requestId)
         reject(new Error('Chờ phản hồi quá lâu. Hãy kết nối lại rồi thử lại.'))
-        // A late LOGIN response must not leave a hidden authenticated session.
-        if (type === 'LOGIN' || type === 'LOGOUT') this.close()
+        // An ambiguous state-changing timeout must not retain a hidden server session.
+        if (type === 'LOGIN' || type === 'LOGOUT' || type.startsWith('CHAT_') || type === 'PRIVATE_MESSAGE') {
+          this.ready = false
+          this.socket?.close()
+        }
       }, 15000)
       this.pending.set(requestId, { resolve: result => resolve(result as T), reject, timer })
       try {

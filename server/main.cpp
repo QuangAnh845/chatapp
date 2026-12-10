@@ -5,6 +5,7 @@
 #include "server/auth/auth_worker.hpp"
 #include "server/auth/password.hpp"
 #include "server/storage/account_store.hpp"
+#include "server/private_chat/private_chat.hpp"
 
 #include <algorithm>
 #include <array>
@@ -53,6 +54,7 @@ struct Runtime {
     std::map<chat::ConnectionId, chat::Json> pending_logins;
     std::map<int, Connection>& connections;
     std::uint64_t next_event = 1;
+    chat::PrivateChatService private_chats{};
 };
 
 bool enqueue(Connection& connection, const chat::Json& message) {
@@ -96,9 +98,26 @@ void broadcast(Runtime& runtime, const std::string& type, const chat::Json& payl
     }
 }
 
+void dispatch_chat_events(Runtime& runtime, const std::vector<chat::ChatEvent>& events) {
+    for (const auto& entry : events) {
+        const chat::Json event = {{"version", 1}, {"type", entry.type},
+            {"event_id", "ev-" + std::to_string(runtime.next_event++)}, {"payload", entry.payload}};
+        for (auto& [fd, connection] : runtime.connections) {
+            (void)fd;
+            const auto* session = runtime.sessions.find(connection.id);
+            if (!session || !session->user || session->state != chat::SessionState::Authenticated ||
+                connection.failed || connection.read_closed) continue;
+            if (std::find(entry.recipients.begin(), entry.recipients.end(), session->user->id) != entry.recipients.end()) {
+                enqueue(connection, event);
+            }
+        }
+    }
+}
+
 void depart(Connection& connection, Runtime& runtime) {
     runtime.pending_logins.erase(connection.id);
     const auto user = runtime.sessions.begin_close(connection.id);
+    if (user) dispatch_chat_events(runtime, runtime.private_chats.disconnect(user->id, connection.close_reason));
     if (user && connection.announced_online) {
         connection.announced_online = false;
         broadcast(runtime, "USER_OFFLINE", {{"user_id", user->id}, {"reason", connection.close_reason}},
@@ -121,6 +140,7 @@ bool handle_frame(Connection& connection, const std::string& frame, Runtime& run
 
     const auto type = request["type"].get<std::string>();
     chat::Json response;
+    std::vector<chat::ChatEvent> chat_events;
     if (type == "PING") {
         response = chat::make_response(request, {{"pong", true}});
     } else if (type == "ECHO") {
@@ -167,6 +187,15 @@ bool handle_frame(Connection& connection, const std::string& frame, Runtime& run
         } else {
             response = chat::make_response(request, {{"users", online_json(runtime, connection.id)}});
         }
+    } else if (chat::PrivateChatService::handles(type)) {
+        const auto* session = runtime.sessions.find(connection.id);
+        if (session->state != chat::SessionState::Authenticated || !session->user) {
+            response = chat::make_error(request["request_id"], "UNAUTHENTICATED", "login required");
+        } else {
+            auto action = runtime.private_chats.handle(*session->user, request, runtime.sessions.online_users());
+            response = std::move(action.response);
+            chat_events = std::move(action.events);
+        }
     } else {
         const bool planned = chat::is_planned_operation(type);
         response = chat::make_error(request["request_id"],
@@ -189,6 +218,7 @@ bool handle_frame(Connection& connection, const std::string& frame, Runtime& run
         }
     }
     const bool queued = enqueue(connection, response);
+    dispatch_chat_events(runtime, chat_events);
     if (connection.read_closed) {
         depart(connection, runtime);
     }
@@ -357,6 +387,7 @@ void run(int listener, chat::AuthWorker& auth) {
             }
             throw std::runtime_error("poll failed");
         }
+        dispatch_chat_events(runtime, runtime.private_chats.expire());
         if (watched.front().revents & (POLLERR | POLLHUP | POLLNVAL)) {
             throw std::runtime_error("listener failed");
         }
