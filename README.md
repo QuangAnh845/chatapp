@@ -5,8 +5,9 @@ Project sử dụng TCP socket POSIX trên Linux/Ubuntu WSL2, với giao diện 
 
 ## Trạng thái hiện tại
 
-Project đang ở mốc **M0: bộ khung truyền dữ liệu TCP**. Server phục vụ nhiều
-client; mỗi client có thể kiểm tra kết nối và gửi dữ liệu để server trả lại.
+Project đã hoàn thành **M0: bộ khung truyền dữ liệu TCP** và phần lưu trữ tài khoản
+của M1. Server phục vụ nhiều client; mỗi client có thể kiểm tra kết nối và gửi dữ
+liệu để server trả lại. Công cụ riêng dùng để tạo cơ sở dữ liệu và tài khoản mẫu.
 
 Đã triển khai:
 
@@ -17,10 +18,12 @@ client; mỗi client có thể kiểm tra kết nối và gửi dữ liệu đ�
 - Thông điệp `HELLO`, thao tác `PING`/`ECHO` và phản hồi lỗi.
 - Giới hạn bộ đệm, timeout I/O và xử lý ngắt kết nối.
 - Kiểm thử framing và tích hợp TCP, gồm 20 client đồng thời.
+- Bảng tài khoản SQLite, hash mật khẩu Argon2id bằng libsodium.
+- Công cụ `seed_users` tạo 10 tài khoản mẫu và giữ nguyên tài khoản đã tồn tại.
 
 Chức năng sẽ triển khai tiếp:
 
-- Đăng nhập, tài khoản mẫu và danh sách user online.
+- Đăng nhập, quản lý phiên và danh sách user online.
 - Chat riêng, kết thúc cuộc trò chuyện và chuyển người chat.
 - Tạo nhóm, mời, tham gia, rời nhóm và gửi tin nhóm.
 - Heartbeat để phát hiện mất mạng, demo LAN và kiểm thử tải đầy đủ.
@@ -38,9 +41,8 @@ các user chưa được triển khai.**
 | Xử lý kết nối | `poll()`, nonblocking I/O |
 | Đa luồng | `std::thread` ở client |
 | Dữ liệu truyền | JSON UTF-8, nlohmann/json |
+| Tài khoản | SQLite, libsodium/Argon2id |
 | Build và kiểm thử | CMake, CTest, Python standard library |
-
-SQLite và libsodium sẽ được bổ sung ở mốc đăng nhập; chưa cần cài ở M0.
 
 ## Cài đặt và build
 
@@ -49,7 +51,7 @@ WSL2; project hiện không build trực tiếp bằng MinGW/MSVC.
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y g++ cmake make nlohmann-json3-dev python3
+sudo apt-get install -y g++ cmake make nlohmann-json3-dev python3 libsqlite3-dev libsodium-dev pkg-config
 ```
 
 Từ thư mục gốc của project:
@@ -61,6 +63,19 @@ cmake --build build -j 2
 
 Nếu repo nằm tại `F:\Code\chatapp` trên Windows, vào thư mục đó từ WSL bằng
 `cd /mnt/f/Code/chatapp` trước khi build.
+
+## Tạo tài khoản mẫu
+
+Từ thư mục gốc của project, sau khi build:
+
+```bash
+./build/seed_users
+```
+
+Công cụ tạo `data/chatapp.sqlite3` và thêm 10 tài khoản mẫu. Chạy lại chỉ thêm
+tài khoản còn thiếu, không thay đổi ID hoặc mật khẩu của tài khoản đã có.
+Xem danh sách tài khoản và mật khẩu demo tại [ACCOUNTS.md](docs/ACCOUNTS.md).
+File cơ sở dữ liệu được bỏ qua bởi Git. Server hiện chưa đọc tài khoản để xử lý LOGIN.
 
 ## Chạy thử
 
@@ -104,11 +119,14 @@ Sau khi build:
 ctest --test-dir build --output-on-failure
 ```
 
-Hai bộ kiểm thử gồm:
+Bốn bộ kiểm thử gồm:
 
 - `framing`: byte order, tách/gộp frame, Unicode, giới hạn độ dài và envelope JSON.
 - `tcp_integration`: 12 tình huống trên server/client thật, gồm dữ liệu lỗi,
   ngắt kết nối, TCP half-close, client đọc chậm và 20 client đồng thời.
+- `accounts`: hash/xác minh mật khẩu, salt riêng, giới hạn đầu vào và lưu trữ tài khoản.
+- `seed_users_integration`: 6 tình huống trên SQLite thật, gồm chạy lại, bổ sung tài
+  khoản thiếu, rollback khi lỗi và kiểm tra tính toàn vẹn dữ liệu.
 
 Script tích hợp tự khởi động server trên cổng khả dụng và dọn tiến trình sau khi
 chạy; không cần mở server thủ công hoặc cài gói Python bên ngoài.
@@ -121,6 +139,7 @@ chatapp/
 ├── common/          # Framing, giao thức JSON và tiện ích socket
 ├── server/          # Server poll/nonblocking
 ├── client/          # Client terminal và thread nhận dữ liệu
+├── tools/           # Công cụ tạo tài khoản mẫu
 ├── tests/           # Kiểm thử C++ và Python
 └── docs/            # Yêu cầu, đặc tả và hướng dẫn chi tiết
 ```
@@ -130,3 +149,4 @@ chatapp/
 - [Yêu cầu và phạm vi](docs/REQUIREMENTS.md): nghiệp vụ, tiêu chí nghiệm thu và lộ trình.
 - [Đặc tả giao thức](docs/PROTOCOL.md): framing, request, response, event và mã lỗi.
 - [Hướng dẫn build và chạy](docs/BUILD.md): tham số, giới hạn I/O và cách kiểm thử.
+- [Tài khoản mẫu](docs/ACCOUNTS.md): công cụ seed, dữ liệu SQLite và password hash.

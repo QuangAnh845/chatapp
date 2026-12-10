@@ -14,14 +14,15 @@ WSL2, trao đổi văn bản UTF-8 qua TCP socket POSIX bằng C++17.
 | Mốc | Nội dung | Trạng thái |
 |---|---|---|
 | M0 | Yêu cầu, đặc tả giao thức, bộ khung TCP có framing, PING/ECHO và kiểm thử | Có trong bộ mã hiện tại |
-| M1 | SQLite, tài khoản mẫu, xác thực, danh sách online | Chưa triển khai |
+| M1 | SQLite, tài khoản mẫu, xác thực, danh sách online | Đã có lưu trữ/hash/seed; chưa có đăng nhập và online |
 | M2 | Mời chat riêng, gửi tin, kết thúc và chuyển người chat | Chưa triển khai |
 | M3 | Nhóm, lời mời, tham gia, rời và gửi tin nhóm | Chưa triển khai |
 | M4 | Heartbeat, kiểm thử đầy đủ, demo LAN và báo cáo | Chưa triển khai |
 
 PING/ECHO ở M0 dùng kiểm tra đường truyền; ECHO trả về chính client gửi,
-chưa phải chức năng chuyển tin giữa hai user. Chưa có kiểm tra mật khẩu,
-worker xác thực, cơ sở dữ liệu hay trạng thái nghiệp vụ trong mã hiện tại.
+chưa phải chức năng chuyển tin giữa hai user. Đã có lớp lưu trữ SQLite,
+hash/xác minh mật khẩu bằng libsodium và công cụ tạo tài khoản mẫu. Chưa có
+worker xác thực, xử lý LOGIN qua mạng hay trạng thái nghiệp vụ trong server.
 
 ## 3. Công nghệ và tổ chức xử lý
 
@@ -33,7 +34,7 @@ worker xác thực, cơ sở dữ liệu hay trạng thái nghiệp vụ trong m
 | Client | Luồng chính đọc lệnh và gửi; một thread nhận và hiển thị |
 | Giao thức | Header độ dài 4 byte network byte order + JSON UTF-8 |
 | JSON | nlohmann/json, gói hệ thống `nlohmann-json3-dev` |
-| Dữ liệu tài khoản ở M1 | SQLite, password hash bằng libsodium |
+| Dữ liệu tài khoản | SQLite, password hash Argon2id bằng libsodium |
 | Xác thực ở M1 | Một worker; hàng đợi kết quả và pipe đánh thức vòng lặp mạng |
 | Giao diện | Terminal; chưa làm GUI |
 | Kiểm thử | CTest, C++ và Python standard library |
@@ -70,7 +71,7 @@ cụ thể khác, phải xác nhận ràng buộc đó trước khi triển khai
 
 ### 5.1. Tài khoản và phiên
 
-- Tạo sẵn 10 tài khoản khi làm M1; không có tự đăng ký trong phạm vi chính.
+- Tạo 10 tài khoản mẫu bằng `seed_users`; không có tự đăng ký trong phạm vi chính.
 - Tài khoản lưu SQLite, mật khẩu chỉ lưu hash theo định dạng libsodium.
 - User ID lấy từ phiên đã xác thực; không nhận sender_id do client khai báo.
 - Chưa đăng nhập chỉ được dùng thao tác hạ tầng và LOGIN.

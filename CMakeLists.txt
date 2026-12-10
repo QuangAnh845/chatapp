@@ -11,6 +11,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(nlohmann_json 3.2.0 REQUIRED)
 find_package(Threads REQUIRED)
+find_package(SQLite3 3.24 REQUIRED)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SODIUM REQUIRED IMPORTED_TARGET libsodium>=1.0.15)
 
 add_library(chat_common
     common/framing.cpp
@@ -20,6 +23,18 @@ add_library(chat_common
 target_include_directories(chat_common PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(chat_common PUBLIC nlohmann_json::nlohmann_json)
 target_compile_options(chat_common PRIVATE -Wall -Wextra -Wpedantic)
+
+add_library(chat_accounts
+    server/auth/password.cpp
+    server/storage/account_store.cpp
+)
+target_include_directories(chat_accounts PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(chat_accounts PRIVATE SQLite::SQLite3 PkgConfig::SODIUM Threads::Threads)
+target_compile_options(chat_accounts PRIVATE -Wall -Wextra -Wpedantic)
+
+add_executable(seed_users tools/seed_users.cpp)
+target_link_libraries(seed_users PRIVATE chat_accounts)
+target_compile_options(seed_users PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(chat_server server/main.cpp)
 target_link_libraries(chat_server PRIVATE chat_common)
@@ -42,4 +57,15 @@ if(BUILD_TESTING)
             --server $<TARGET_FILE:chat_server>
             --client $<TARGET_FILE:chat_client>)
     set_tests_properties(tcp_integration PROPERTIES TIMEOUT 40)
+
+    add_executable(account_tests tests/account_tests.cpp)
+    target_link_libraries(account_tests PRIVATE chat_accounts)
+    target_compile_options(account_tests PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME accounts COMMAND account_tests)
+    set_tests_properties(accounts PROPERTIES TIMEOUT 30)
+
+    add_test(NAME seed_users_integration
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/seed_users_integration.py
+            --seed $<TARGET_FILE:seed_users>)
+    set_tests_properties(seed_users_integration PROPERTIES TIMEOUT 60)
 endif()
