@@ -1,4 +1,5 @@
 #include "server/storage/history_worker.hpp"
+#include "server/storage/friends.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -46,35 +47,8 @@ bool row(sqlite3_stmt* statement) {
     return code == SQLITE_ROW;
 }
 
-Json process(sqlite3* db, HistoryOperation operation, const std::string& actor, const Json& payload) {
-    if (operation == HistoryOperation::Append) {
-        auto insert = prepare(db, "INSERT INTO private_messages (message_id,conversation_id,sender_id,recipient_id,text,sent_at) VALUES (?1,?2,?3,?4,?5,?6)");
-        bind_text(insert.get(), 1, payload.at("message_id").get<std::string>());
-        bind_text(insert.get(), 2, payload.at("conversation_id").get<std::string>());
-        bind_text(insert.get(), 3, actor);
-        bind_text(insert.get(), 4, payload.at("recipient_id").get<std::string>());
-        bind_text(insert.get(), 5, payload.at("text").get<std::string>());
-        bind_text(insert.get(), 6, payload.at("sent_at").get<std::string>());
-        row(insert.get()); // The implicit transaction commits before acknowledgement.
-        return Json::object();
-    }
-    if (operation == HistoryOperation::List) {
-        auto query = prepare(db, R"sql(
-            SELECT u.id,u.username FROM users u WHERE u.id > ?2 AND u.id != ?1 AND
-            (EXISTS(SELECT 1 FROM private_messages m WHERE m.sender_id=?1 AND m.recipient_id=u.id)
-             OR EXISTS(SELECT 1 FROM private_messages m WHERE m.recipient_id=?1 AND m.sender_id=u.id))
-            ORDER BY u.id LIMIT 51
-        )sql");
-        bind_text(query.get(), 1, actor);
-        bind_text(query.get(), 2, payload.value("after_user_id", std::string{}));
-        auto users = Json::array();
-        bool more = false;
-        while (row(query.get())) {
-            if (users.size() == 50) { more = true; break; }
-            users.push_back({{"user_id", column(query.get(), 0)}, {"username", column(query.get(), 1)}});
-        }
-        return {{"users", users}, {"next_after_user_id", more ? users.back()["user_id"] : Json(nullptr)}};
-    }
+Json process(sqlite3* db, HistoryOperation operation, const std::string& actor, const Json& payload, std::vector<UserEvent>& events) {
+    if (operation != HistoryOperation::Read) return process_friends(db, operation, actor, payload, events);
     const auto peer_id = payload.at("peer_user_id").get<std::string>();
     auto peer_query = prepare(db, "SELECT id,username FROM users WHERE id=?1");
     bind_text(peer_query.get(), 1, peer_id);
@@ -139,6 +113,7 @@ HistoryWorker::HistoryWorker(const std::string& path) {
                 CREATE INDEX IF NOT EXISTS private_messages_sender ON private_messages(sender_id,recipient_id,seq);
                 CREATE INDEX IF NOT EXISTS private_messages_recipient ON private_messages(recipient_id,sender_id,seq);
             )sql");
+            initialize_friends(db.get());
         } catch (...) { signal.set_exception(std::current_exception()); return; }
         signal.set_value();
         while (true) {
@@ -152,7 +127,7 @@ HistoryWorker::HistoryWorker(const std::string& path) {
             }
             HistoryResult result{job.ticket, Json::object(), {}};
             try {
-                result.result = process(db.get(), job.operation, job.actor, job.payload);
+                result.result = process(db.get(), job.operation, job.actor, job.payload, result.events);
                 if (result.result.contains("error_code")) result.error = result.result["error_code"].get<std::string>();
             } catch (const std::exception&) { result.error = "INTERNAL_ERROR"; }
             {

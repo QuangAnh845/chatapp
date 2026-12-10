@@ -14,11 +14,17 @@
 
 namespace chat {
 
-enum class HistoryOperation { Append, List, Read };
+enum class HistoryOperation { Append, List, Read, Search, FriendRequest, FriendRespond, FriendRequests };
+struct UserEvent {
+    std::vector<std::string> recipients;
+    std::string type;
+    Json payload;
+};
 struct HistoryResult {
     std::uint64_t ticket;
     Json result;
     std::string error;
+    std::vector<UserEvent> events{};
 };
 
 // Owns its SQLite connection. Only the network loop submits/takes results.
