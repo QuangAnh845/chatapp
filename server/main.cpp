@@ -5,6 +5,7 @@
 #include "server/auth/auth_worker.hpp"
 #include "server/auth/password.hpp"
 #include "server/storage/account_store.hpp"
+#include "server/storage/history_worker.hpp"
 #include "server/private_chat/private_chat.hpp"
 
 #include <algorithm>
@@ -43,18 +44,32 @@ struct Connection {
     bool read_closed = false;
     bool failed = false;
     bool announced_online = false;
+    std::size_t pending_responses = 0;
     std::string close_reason = "connection_closed";
     std::optional<Clock::time_point> incomplete_since;
     Clock::time_point last_write = Clock::now();
 };
 
+struct Delivery { chat::ConnectionId connection; chat::Json message; };
+struct PendingDelivery {
+    chat::ConnectionId source;
+    chat::Json request;
+    chat::Json response;
+    std::vector<Delivery> events;
+    bool ready;
+    bool append;
+};
+
 struct Runtime {
     chat::SessionRegistry sessions;
     chat::AuthWorker& auth;
+    chat::HistoryWorker& history;
     std::map<chat::ConnectionId, chat::Json> pending_logins;
     std::map<int, Connection>& connections;
     std::uint64_t next_event = 1;
     chat::PrivateChatService private_chats{};
+    std::uint64_t next_delivery = 1;
+    std::map<std::uint64_t, PendingDelivery> deliveries{};
 };
 
 bool enqueue(Connection& connection, const chat::Json& message) {
@@ -84,34 +99,80 @@ chat::Json online_json(const Runtime& runtime, chat::ConnectionId exclude) {
     return users;
 }
 
-void broadcast(Runtime& runtime, const std::string& type, const chat::Json& payload,
-               chat::ConnectionId exclude = 0) {
-    const chat::Json event = {{"version", 1}, {"type", type},
-                             {"event_id", "ev-" + std::to_string(runtime.next_event++)}, {"payload", payload}};
-    for (auto& [fd, connection] : runtime.connections) {
-        (void)fd;
-        const auto* session = runtime.sessions.find(connection.id);
-        if (connection.id != exclude && !connection.failed && !connection.read_closed &&
-            session && session->state == chat::SessionState::Authenticated) {
-            enqueue(connection, event);
+Connection* find_connection(Runtime& runtime, chat::ConnectionId id) {
+    const auto found = std::find_if(runtime.connections.begin(), runtime.connections.end(),
+        [id](const auto& entry) { return entry.second.id == id; });
+    return found == runtime.connections.end() ? nullptr : &found->second;
+}
+
+void flush_deliveries(Runtime& runtime) {
+    while (!runtime.deliveries.empty() && runtime.deliveries.begin()->second.ready) {
+        auto action = std::move(runtime.deliveries.begin()->second);
+        runtime.deliveries.erase(runtime.deliveries.begin());
+        if (auto* connection = find_connection(runtime, action.source)) {
+            --connection->pending_responses;
+            if (!connection->failed) enqueue(*connection, action.response);
+        }
+        for (const auto& delivery : action.events) {
+            if (auto* connection = find_connection(runtime, delivery.connection)) {
+                if (!connection->failed && !connection->read_closed) enqueue(*connection, delivery.message);
+            }
         }
     }
 }
 
-void dispatch_chat_events(Runtime& runtime, const std::vector<chat::ChatEvent>& events) {
+std::vector<Delivery> capture_events(Runtime& runtime, const std::vector<chat::ChatEvent>& events) {
+    std::vector<Delivery> deliveries;
     for (const auto& entry : events) {
         const chat::Json event = {{"version", 1}, {"type", entry.type},
             {"event_id", "ev-" + std::to_string(runtime.next_event++)}, {"payload", entry.payload}};
-        for (auto& [fd, connection] : runtime.connections) {
+        for (const auto& [fd, connection] : runtime.connections) {
             (void)fd;
             const auto* session = runtime.sessions.find(connection.id);
             if (!session || !session->user || session->state != chat::SessionState::Authenticated ||
                 connection.failed || connection.read_closed) continue;
             if (std::find(entry.recipients.begin(), entry.recipients.end(), session->user->id) != entry.recipients.end()) {
-                enqueue(connection, event);
+                // Capture connection IDs now: never deliver an old event to a new login.
+                deliveries.push_back({connection.id, event});
             }
         }
     }
+    return deliveries;
+}
+
+void queue_response(Runtime& runtime, Connection& connection, const chat::Json& request,
+                    chat::Json response, const std::vector<chat::ChatEvent>& events = {},
+                    bool async = false, bool append = false, const chat::Json& work = chat::Json::object(),
+                    chat::HistoryOperation operation = chat::HistoryOperation::Append) {
+    const auto ticket = runtime.next_delivery++;
+    ++connection.pending_responses;
+    runtime.deliveries.emplace(ticket, PendingDelivery{connection.id, request, std::move(response),
+        capture_events(runtime, events), !async, append});
+    if (async) {
+        const auto* session = runtime.sessions.find(connection.id);
+        if (!runtime.history.submit(ticket, operation, session->user->id, work)) {
+            auto& pending = runtime.deliveries.at(ticket);
+            pending.ready = true;
+            pending.events.clear();
+            pending.response = chat::make_error(request["request_id"], "LIMIT_EXCEEDED", "history queue is full");
+        }
+    }
+    flush_deliveries(runtime);
+}
+
+void broadcast(Runtime& runtime, const std::string& type, const chat::Json& payload,
+               chat::ConnectionId exclude = 0) {
+    std::vector<std::string> recipients;
+    for (const auto& user : runtime.sessions.online_users(exclude)) recipients.push_back(user.id);
+    auto events = capture_events(runtime, {{recipients, type, payload}});
+    if (!events.empty()) runtime.deliveries.emplace(runtime.next_delivery++, PendingDelivery{0, {}, {}, std::move(events), true, false});
+    flush_deliveries(runtime);
+}
+
+void dispatch_chat_events(Runtime& runtime, const std::vector<chat::ChatEvent>& events) {
+    auto deliveries = capture_events(runtime, events);
+    if (!deliveries.empty()) runtime.deliveries.emplace(runtime.next_delivery++, PendingDelivery{0, {}, {}, std::move(deliveries), true, false});
+    flush_deliveries(runtime);
 }
 
 void depart(Connection& connection, Runtime& runtime) {
@@ -187,14 +248,54 @@ bool handle_frame(Connection& connection, const std::string& frame, Runtime& run
         } else {
             response = chat::make_response(request, {{"users", online_json(runtime, connection.id)}});
         }
+    } else if (type == "CHAT_LIST" || type == "CHAT_HISTORY") {
+        const auto* session = runtime.sessions.find(connection.id);
+        const auto& payload = request["payload"];
+        const auto valid_string = [&](const char* key, bool required) {
+            if (!payload.contains(key)) return !required;
+            return payload[key].is_string() && !payload[key].get_ref<const std::string&>().empty() &&
+                   payload[key].get_ref<const std::string&>().size() <= 64;
+        };
+        bool valid = type == "CHAT_LIST" ? valid_string("after_user_id", false) :
+            valid_string("peer_user_id", true) && valid_string("before", false);
+        if (valid && type == "CHAT_HISTORY") {
+            valid = payload["peer_user_id"] != (session->user ? session->user->id : "");
+            if (payload.contains("before")) {
+                const auto cursor = payload["before"].get<std::string>();
+                valid = valid && cursor.size() <= 19 && cursor.find_first_not_of("0123456789") == std::string::npos &&
+                    cursor.front() != '0' && (cursor.size() < 19 || cursor <= "9223372036854775807");
+            }
+        }
+        if (session->state != chat::SessionState::Authenticated || !session->user) {
+            response = chat::make_error(request["request_id"], "UNAUTHENTICATED", "login required");
+        } else if (!valid) {
+            response = chat::make_error(request["request_id"], "INVALID_REQUEST", "invalid history parameters");
+        } else if (!runtime.history.has_capacity() || runtime.deliveries.size() >= 128) {
+            return enqueue(connection, chat::make_error(request["request_id"], "LIMIT_EXCEEDED", "history queue is full"));
+        } else {
+            queue_response(runtime, connection, request, {}, {}, true, false, payload,
+                type == "CHAT_LIST" ? chat::HistoryOperation::List : chat::HistoryOperation::Read);
+            return true;
+        }
     } else if (chat::PrivateChatService::handles(type)) {
         const auto* session = runtime.sessions.find(connection.id);
         if (session->state != chat::SessionState::Authenticated || !session->user) {
             response = chat::make_error(request["request_id"], "UNAUTHENTICATED", "login required");
+        } else if (runtime.deliveries.size() >= 128 || (type == "PRIVATE_MESSAGE" && !runtime.history.has_capacity())) {
+            return enqueue(connection, chat::make_error(request["request_id"], "LIMIT_EXCEEDED", "history queue is full"));
         } else {
             auto action = runtime.private_chats.handle(*session->user, request, runtime.sessions.online_users());
             response = std::move(action.response);
             chat_events = std::move(action.events);
+            if (type == "PRIVATE_MESSAGE" && response["type"] == "RESPONSE") {
+                const auto message = std::find_if(chat_events.begin(), chat_events.end(), [](const auto& event) {
+                    return event.type == "PRIVATE_MESSAGE";
+                });
+                auto work = message->payload;
+                work["recipient_id"] = message->recipients[0] == session->user->id ? message->recipients[1] : message->recipients[0];
+                queue_response(runtime, connection, request, std::move(response), chat_events, true, true, work);
+                return true;
+            }
         }
     } else {
         const bool planned = chat::is_planned_operation(type);
@@ -217,12 +318,15 @@ bool handle_frame(Connection& connection, const std::string& frame, Runtime& run
                                        "ECHO payload is too deeply nested for the response envelope");
         }
     }
-    const bool queued = enqueue(connection, response);
-    dispatch_chat_events(runtime, chat_events);
+    if (runtime.deliveries.size() >= 128 || type == "PING" || type == "ECHO") {
+        enqueue(connection, response);
+    } else {
+        queue_response(runtime, connection, request, response, chat_events);
+    }
     if (connection.read_closed) {
         depart(connection, runtime);
     }
-    return queued;
+    return !connection.failed;
 }
 
 bool receive_ready(Connection& connection, Runtime& runtime) {
@@ -359,20 +463,35 @@ void apply_auth_results(Runtime& runtime, std::map<int, Connection>& connections
                     {"groups", chat::Json::array()}});
             }
         }
-        if (!enqueue(connection->second, response)) {
-            connection->second.failed = true;
-        } else if (response["type"] == "RESPONSE") {
+        queue_response(runtime, connection->second, request, response);
+        if (!connection->second.failed && response["type"] == "RESPONSE") {
             connection->second.announced_online = true;
             broadcast(runtime, "USER_ONLINE", {{"user", user_json(*result.user)}}, result.connection_id);
         }
     }
 }
 
-void run(int listener, chat::AuthWorker& auth) {
+void apply_history_results(Runtime& runtime) {
+    for (auto& result : runtime.history.take_results()) {
+        const auto found = runtime.deliveries.find(result.ticket);
+        if (found == runtime.deliveries.end()) continue;
+        auto& pending = found->second;
+        if (!result.error.empty()) {
+            pending.events.clear();
+            pending.response = chat::make_error(pending.request["request_id"], result.error, "history operation failed");
+        } else if (!pending.append) {
+            pending.response = chat::make_response(pending.request, result.result);
+        }
+        pending.ready = true;
+    }
+    flush_deliveries(runtime);
+}
+
+void run(int listener, chat::AuthWorker& auth, chat::HistoryWorker& history) {
     std::map<int, Connection> connections;
-    Runtime runtime{{}, auth, {}, connections};
+    Runtime runtime{{}, auth, history, {}, connections};
     while (!stop_requested) {
-        std::vector<pollfd> watched{{listener, POLLIN, 0}, {auth.notification_fd(), POLLIN, 0}};
+        std::vector<pollfd> watched{{listener, POLLIN, 0}, {auth.notification_fd(), POLLIN, 0}, {history.notification_fd(), POLLIN, 0}};
         for (const auto& [fd, connection] : connections) {
             short events = connection.read_closed ? 0 : POLLIN;
             if (!connection.outgoing.empty()) {
@@ -397,7 +516,8 @@ void run(int listener, chat::AuthWorker& auth) {
         if (watched[1].revents & POLLIN) {
             apply_auth_results(runtime, connections);
         }
-        for (std::size_t i = 2; i < watched.size(); ++i) {
+        if (watched[2].revents & POLLIN) apply_history_results(runtime);
+        for (std::size_t i = 3; i < watched.size(); ++i) {
             const auto fd = watched[i].fd;
             const auto events = watched[i].revents;
             auto& connection = connections.at(fd);
@@ -423,7 +543,7 @@ void run(int listener, chat::AuthWorker& auth) {
             if (!alive || connection.read_closed) {
                 depart(connection, runtime);
             }
-            if (!alive || (connection.read_closed && connection.outgoing.empty())) {
+            if (!alive || (connection.read_closed && connection.outgoing.empty() && connection.pending_responses == 0)) {
                 runtime.pending_logins.erase(connection.id);
                 runtime.sessions.disconnect(connection.id);
                 connections.erase(fd);
@@ -447,13 +567,15 @@ int main(int argc, char** argv) {
         }
         const std::string host = argc > 1 ? argv[1] : "127.0.0.1";
         const int port = argc > 2 ? chat::parse_port(argv[2], true) : 5555;
-        chat::AuthWorker auth(argc > 3 ? argv[3] : "data/chatapp.sqlite3");
+        const std::string database = argc > 3 ? argv[3] : "data/chatapp.sqlite3";
+        chat::AuthWorker auth(database);
+        chat::HistoryWorker history(database);
         std::signal(SIGINT, request_stop);
         std::signal(SIGTERM, request_stop);
         int bound_port = 0;
         auto listener = chat::make_listener(host, port, bound_port);
         std::cout << "LISTENING " << host << ' ' << bound_port << std::endl;
-        run(listener.get(), auth);
+        run(listener.get(), auth, history);
         std::cerr << "server stopped\n";
         return 0;
     } catch (const std::exception& error) {

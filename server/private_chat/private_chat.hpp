@@ -24,6 +24,7 @@ struct ChatAction {
 // All operations run on the network loop, including timeout and disconnect cleanup.
 class PrivateChatService {
 public:
+    PrivateChatService();
     using Clock = std::chrono::steady_clock;
     static bool handles(const std::string& type);
     ChatAction handle(const UserIdentity& actor, const Json& request,
@@ -45,6 +46,7 @@ private:
     std::uint64_t next_invitation_ = 1;
     std::uint64_t next_conversation_ = 1;
     std::uint64_t next_message_ = 1;
+    std::string message_prefix_;
 };
 
 }  // namespace chat

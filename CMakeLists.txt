@@ -48,9 +48,14 @@ target_compile_options(chat_auth PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(chat_server server/main.cpp)
 add_library(chat_private server/private_chat/private_chat.cpp)
 target_include_directories(chat_private PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(chat_private PUBLIC chat_common)
+target_link_libraries(chat_private PUBLIC chat_common PRIVATE PkgConfig::SODIUM)
 target_compile_options(chat_private PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(chat_server PRIVATE chat_auth chat_private)
+add_library(chat_history server/storage/history_worker.cpp)
+target_include_directories(chat_history PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(chat_history PUBLIC chat_common Threads::Threads PRIVATE SQLite::SQLite3)
+target_compile_options(chat_history PRIVATE -Wall -Wextra -Wpedantic)
+
+target_link_libraries(chat_server PRIVATE chat_auth chat_private chat_history)
 target_compile_options(chat_server PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(chat_client client/main.cpp)
@@ -105,4 +110,8 @@ if(BUILD_TESTING)
             --server $<TARGET_FILE:chat_server> --client $<TARGET_FILE:chat_client>
             --seed $<TARGET_FILE:seed_users>)
     set_tests_properties(private_chat_integration PROPERTIES TIMEOUT 60)
+    add_test(NAME history_integration
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/history_integration.py
+            --server $<TARGET_FILE:chat_server> --seed $<TARGET_FILE:seed_users>)
+    set_tests_properties(history_integration PROPERTIES TIMEOUT 60)
 endif()

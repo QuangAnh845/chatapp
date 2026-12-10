@@ -155,6 +155,7 @@ void receive_loop(int socket, std::atomic<bool>& running, std::atomic<bool>& fai
 void help() {
     print_line("Commands: /login <username> | /logout | /online | /ping | /echo <text> | /raw <JSON> | /help | /quit");
     print_line("Chat: /chat <username> | /accept [request id] | /reject [request id] | /msg <text> | /end | /switch <username>");
+    print_line("History: /chats [after user id] | /history <user id> [before cursor]");
     print_line("Enter the password on the next line after /login. Wait for CHAT_STARTED before /msg.");
 }
 
@@ -234,6 +235,15 @@ bool command(int socket, const std::string& line, std::size_t& sequence, bool& f
                 request["type"] = state.conversation.empty() && state.incoming ? "CHAT_REJECT" : "CHAT_END";
                 request["payload"] = state.conversation.empty() ? chat::Json{{"chat_request_id", state.invitation}}
                                                                : chat::Json{{"conversation_id", state.conversation}};
+            } else if (line == "/chats" || line.rfind("/chats ", 0) == 0) {
+                request["type"] = "CHAT_LIST";
+                if (line.size() > 6) request["payload"]["after_user_id"] = line.substr(7);
+            } else if (line.rfind("/history ", 0) == 0) {
+                request["type"] = "CHAT_HISTORY";
+                const auto arguments = line.substr(9);
+                const auto split = arguments.find(' ');
+                request["payload"]["peer_user_id"] = arguments.substr(0, split);
+                if (split != std::string::npos) request["payload"]["before"] = arguments.substr(split + 1);
             } else if (line == "/logout") {
                 request["type"] = "LOGOUT";
             } else if (line == "/online") {

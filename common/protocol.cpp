@@ -67,15 +67,15 @@ Json make_hello() {
             {"payload", {{"server", "chatapp"}, {"stage", "private_chat"},
                          {"max_payload_bytes", 65536},
                          {"implemented_operations", Json::array({"PING", "ECHO", "LOGIN", "LOGOUT", "ONLINE_LIST",
-                             "CHAT_REQUEST", "CHAT_ACCEPT", "CHAT_REJECT", "PRIVATE_MESSAGE", "CHAT_END"})}}}};
+                             "CHAT_REQUEST", "CHAT_ACCEPT", "CHAT_REJECT", "PRIVATE_MESSAGE", "CHAT_END", "CHAT_LIST", "CHAT_HISTORY"})}}}};
 }
 
 bool is_planned_operation(const std::string& type) {
-    static constexpr std::array<const char*, 17> operations = {
+    static constexpr std::array<const char*, 19> operations = {
         "LOGIN", "LOGOUT", "ONLINE_LIST", "CHAT_REQUEST", "CHAT_ACCEPT", "CHAT_REJECT",
         "PRIVATE_MESSAGE", "CHAT_END", "GROUP_CREATE", "GROUP_LIST", "GROUP_INVITE",
         "GROUP_INVITE_ACCEPT", "GROUP_INVITE_REJECT", "GROUP_MEMBERS", "GROUP_LEAVE",
-        "GROUP_MESSAGE", "PONG"};
+        "GROUP_MESSAGE", "PONG", "CHAT_LIST", "CHAT_HISTORY"};
     for (const auto* operation : operations) {
         if (type == operation) {
             return true;

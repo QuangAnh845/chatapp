@@ -1,10 +1,13 @@
 #include "server/private_chat/private_chat.hpp"
 
 #include <algorithm>
+#include <array>
 #include <ctime>
 #include <iomanip>
 #include <sstream>
 #include <utility>
+#include <sodium.h>
+#include <stdexcept>
 
 namespace chat {
 namespace {
@@ -29,6 +32,15 @@ bool valid_id(const Json& payload, const char* key) {
 }
 
 }  // namespace
+
+PrivateChatService::PrivateChatService() {
+    if (sodium_init() < 0) throw std::runtime_error("cannot initialize message IDs");
+    std::array<unsigned char, 16> bytes{};
+    std::array<char, 33> hex{};
+    randombytes_buf(bytes.data(), bytes.size());
+    sodium_bin2hex(hex.data(), hex.size(), bytes.data(), bytes.size());
+    message_prefix_ = "pm_" + std::string(hex.data()) + "_";
+}
 
 bool PrivateChatService::handles(const std::string& type) {
     return type == "CHAT_REQUEST" || type == "CHAT_ACCEPT" || type == "CHAT_REJECT" ||
@@ -113,7 +125,7 @@ ChatAction PrivateChatService::handle(const UserIdentity& actor, const Json& req
                 error("FORBIDDEN", "not a participant in this conversation");
             } else {
                 const auto& conversation = found->second;
-                const auto id = "pm" + std::to_string(next_message_++);
+                const auto id = message_prefix_ + std::to_string(next_message_++);
                 const auto time = timestamp();
                 ok({{"message_id", id}, {"accepted_at", time}});
                 action.events.push_back({{conversation.first.id, conversation.second.id}, "PRIVATE_MESSAGE",
