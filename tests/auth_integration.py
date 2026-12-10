@@ -145,6 +145,57 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(response["type"], "RESPONSE")
         self.logout(fresh)
 
+    def event(self, sock, kind):
+        while True:
+            message = receive(sock)
+            if message.get("type") == kind:
+                return message
+
+    def test_online_snapshots_and_login_logout_events(self):
+        alice, bob, charlie, anonymous = (self.connect() for _ in range(4))
+        first = self.login(alice)
+        self.assertEqual(first["payload"]["result"]["online_users"], [])
+        self.assertEqual(first["payload"]["result"]["groups"], [])
+        second = self.login(bob, "bob")
+        alice_user = first["payload"]["result"]["user"]
+        bob_user = second["payload"]["result"]["user"]
+        self.assertEqual(second["payload"]["result"]["online_users"], [alice_user])
+        self.assertEqual(self.event(alice, "USER_ONLINE")["payload"]["user"], bob_user)
+        third = self.login(charlie, "charlie")
+        charlie_user = third["payload"]["result"]["user"]
+        for sock in (alice, bob):
+            self.assertEqual(self.event(sock, "USER_ONLINE")["payload"]["user"], charlie_user)
+        self.assertFalse(select.select([anonymous], [], [], 0.1)[0], "anonymous connection received presence")
+        anonymous.sendall(frame(request("ONLINE_LIST", "anonymous")))
+        self.assertEqual(self.response(anonymous, "anonymous")["payload"]["code"], "UNAUTHENTICATED")
+        alice.sendall(frame(request("ONLINE_LIST", "online")))
+        self.assertEqual(self.response(alice, "online")["payload"]["result"]["users"], [bob_user, charlie_user])
+        self.logout(bob)
+        for sock in (alice, charlie):
+            offline = self.event(sock, "USER_OFFLINE")
+            self.assertEqual(offline["payload"], {"user_id": bob_user["user_id"], "reason": "logout"})
+        charlie.close()
+        offline = self.event(alice, "USER_OFFLINE")
+        self.assertEqual(offline["payload"], {"user_id": charlie_user["user_id"], "reason": "connection_closed"})
+        alice.sendall(frame(request("ONLINE_LIST", "empty")))
+        self.assertEqual(self.response(alice, "empty")["payload"]["result"]["users"], [])
+        self.logout(alice)
+
+    def test_reset_removes_online_user_and_releases_account(self):
+        observer, peer = self.connect(), self.connect()
+        self.login(observer, "grace")
+        peer_login = self.login(peer, "heidi")
+        self.event(observer, "USER_ONLINE")
+        peer.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        peer.close()
+        offline = self.event(observer, "USER_OFFLINE")
+        self.assertEqual(offline["payload"]["user_id"], peer_login["payload"]["result"]["user"]["user_id"])
+        self.assertEqual(offline["payload"]["reason"], "socket_error")
+        replacement = self.connect()
+        self.assertEqual(self.login(replacement, "heidi")["type"], "RESPONSE")
+        self.logout(replacement)
+        self.logout(observer)
+
     def start_terminal(self):
         master, slave = pty.openpty()
         process = subprocess.Popen([CLIENT, "127.0.0.1", str(self.port)], stdin=slave,

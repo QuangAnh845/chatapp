@@ -1,6 +1,7 @@
 #include "server/sessions/session_registry.hpp"
 
 #include <utility>
+#include <algorithm>
 
 namespace chat {
 
@@ -66,6 +67,19 @@ std::optional<UserIdentity> SessionRegistry::disconnect(ConnectionId id) {
     auto user = begin_close(id);
     sessions_.erase(id);
     return user;
+}
+
+std::vector<UserIdentity> SessionRegistry::online_users(ConnectionId exclude) const {
+    std::vector<UserIdentity> users;
+    for (const auto& [id, session] : sessions_) {
+        if (id != exclude && session.state == SessionState::Authenticated && session.user) {
+            users.push_back(*session.user);
+        }
+    }
+    std::sort(users.begin(), users.end(), [](const auto& left, const auto& right) {
+        return left.username < right.username;
+    });
+    return users;
 }
 
 }  // namespace chat

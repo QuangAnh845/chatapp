@@ -41,6 +41,8 @@ struct Connection {
     std::size_t queued_bytes = 0;
     bool read_closed = false;
     bool failed = false;
+    bool announced_online = false;
+    std::string close_reason = "connection_closed";
     std::optional<Clock::time_point> incomplete_since;
     Clock::time_point last_write = Clock::now();
 };
@@ -49,11 +51,15 @@ struct Runtime {
     chat::SessionRegistry sessions;
     chat::AuthWorker& auth;
     std::map<chat::ConnectionId, chat::Json> pending_logins;
+    std::map<int, Connection>& connections;
+    std::uint64_t next_event = 1;
 };
 
 bool enqueue(Connection& connection, const chat::Json& message) {
     auto frame = chat::encode_frame(message.dump());
     if (frame.size() > kMaxQueuedBytes - connection.queued_bytes) {
+        connection.failed = true;
+        connection.close_reason = "slow_consumer";
         return false;
     }
     if (connection.outgoing.empty()) {
@@ -62,6 +68,42 @@ bool enqueue(Connection& connection, const chat::Json& message) {
     connection.queued_bytes += frame.size();
     connection.outgoing.push_back(std::move(frame));
     return true;
+}
+
+chat::Json user_json(const chat::UserIdentity& user) {
+    return {{"user_id", user.id}, {"username", user.username}};
+}
+
+chat::Json online_json(const Runtime& runtime, chat::ConnectionId exclude) {
+    auto users = chat::Json::array();
+    for (const auto& user : runtime.sessions.online_users(exclude)) {
+        users.push_back(user_json(user));
+    }
+    return users;
+}
+
+void broadcast(Runtime& runtime, const std::string& type, const chat::Json& payload,
+               chat::ConnectionId exclude = 0) {
+    const chat::Json event = {{"version", 1}, {"type", type},
+                             {"event_id", "ev-" + std::to_string(runtime.next_event++)}, {"payload", payload}};
+    for (auto& [fd, connection] : runtime.connections) {
+        (void)fd;
+        const auto* session = runtime.sessions.find(connection.id);
+        if (connection.id != exclude && !connection.failed && !connection.read_closed &&
+            session && session->state == chat::SessionState::Authenticated) {
+            enqueue(connection, event);
+        }
+    }
+}
+
+void depart(Connection& connection, Runtime& runtime) {
+    runtime.pending_logins.erase(connection.id);
+    const auto user = runtime.sessions.begin_close(connection.id);
+    if (user && connection.announced_online) {
+        connection.announced_online = false;
+        broadcast(runtime, "USER_OFFLINE", {{"user_id", user->id}, {"reason", connection.close_reason}},
+                  connection.id);
+    }
 }
 
 bool handle_frame(Connection& connection, const std::string& frame, Runtime& runtime) {
@@ -114,9 +156,16 @@ bool handle_frame(Connection& connection, const std::string& frame, Runtime& run
         if (session->state != chat::SessionState::Authenticated) {
             response = chat::make_error(request["request_id"], "UNAUTHENTICATED", "login required");
         } else {
-            runtime.sessions.begin_close(connection.id);
             connection.read_closed = true;
+            connection.close_reason = "logout";
             response = chat::make_response(request, chat::Json::object());
+        }
+    } else if (type == "ONLINE_LIST") {
+        const auto* session = runtime.sessions.find(connection.id);
+        if (session->state != chat::SessionState::Authenticated) {
+            response = chat::make_error(request["request_id"], "UNAUTHENTICATED", "login required");
+        } else {
+            response = chat::make_response(request, {{"users", online_json(runtime, connection.id)}});
         }
     } else {
         const bool planned = chat::is_planned_operation(type);
@@ -139,7 +188,11 @@ bool handle_frame(Connection& connection, const std::string& frame, Runtime& run
                                        "ECHO payload is too deeply nested for the response envelope");
         }
     }
-    return enqueue(connection, response);
+    const bool queued = enqueue(connection, response);
+    if (connection.read_closed) {
+        depart(connection, runtime);
+    }
+    return queued;
 }
 
 bool receive_ready(Connection& connection, Runtime& runtime) {
@@ -159,6 +212,7 @@ bool receive_ready(Connection& connection, Runtime& runtime) {
                     }
                 }
             } catch (const std::length_error&) {
+                connection.close_reason = "protocol_error";
                 return false;
             }
             if (connection.decoder.has_pending()) {
@@ -171,11 +225,18 @@ bool receive_ready(Connection& connection, Runtime& runtime) {
         } else if (received == 0) {
             // A FIN after complete requests still permits flushing their responses.
             connection.read_closed = true;
+            if (connection.decoder.has_pending()) {
+                connection.close_reason = "protocol_error";
+            }
             return !connection.decoder.has_pending();
         } else if (errno == EINTR) {
             continue;
         } else {
-            return errno == EAGAIN || errno == EWOULDBLOCK;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                return true;
+            }
+            connection.close_reason = "socket_error";
+            return false;
         }
     }
     return true;
@@ -201,7 +262,11 @@ bool send_ready(Connection& connection) {
         } else if (sent < 0 && errno == EINTR) {
             continue;
         } else {
-            return sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
+            if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                return true;
+            }
+            connection.close_reason = "socket_error";
+            return false;
         }
     }
     return true;
@@ -241,7 +306,7 @@ void apply_auth_results(Runtime& runtime, std::map<int, Connection>& connections
         const auto connection = std::find_if(connections.begin(), connections.end(), [&](const auto& entry) {
             return entry.second.id == result.connection_id;
         });
-        if (connection == connections.end() || connection->second.read_closed) {
+        if (connection == connections.end() || connection->second.read_closed || connection->second.failed) {
             continue;
         }
         chat::Json response;
@@ -259,19 +324,23 @@ void apply_auth_results(Runtime& runtime, std::map<int, Connection>& connections
             if (outcome == chat::AuthOutcome::AlreadyOnline) {
                 response = chat::make_error(request["request_id"], "ALREADY_ONLINE", "account is already online");
             } else {
-                response = chat::make_response(request, {{"user", {{"user_id", result.user->id},
-                                                                  {"username", result.user->username}}}});
+                response = chat::make_response(request, {{"user", user_json(*result.user)},
+                    {"online_users", online_json(runtime, result.connection_id)},
+                    {"groups", chat::Json::array()}});
             }
         }
         if (!enqueue(connection->second, response)) {
             connection->second.failed = true;
+        } else if (response["type"] == "RESPONSE") {
+            connection->second.announced_online = true;
+            broadcast(runtime, "USER_ONLINE", {{"user", user_json(*result.user)}}, result.connection_id);
         }
     }
 }
 
 void run(int listener, chat::AuthWorker& auth) {
     std::map<int, Connection> connections;
-    Runtime runtime{{}, auth, {}};
+    Runtime runtime{{}, auth, {}, connections};
     while (!stop_requested) {
         std::vector<pollfd> watched{{listener, POLLIN, 0}, {auth.notification_fd(), POLLIN, 0}};
         for (const auto& [fd, connection] : connections) {
@@ -302,6 +371,9 @@ void run(int listener, chat::AuthWorker& auth) {
             const auto events = watched[i].revents;
             auto& connection = connections.at(fd);
             bool alive = !connection.failed && !(events & (POLLERR | POLLNVAL));
+            if (events & (POLLERR | POLLNVAL)) {
+                connection.close_reason = "socket_error";
+            }
             if (alive && !connection.read_closed && (events & (POLLIN | POLLHUP))) {
                 alive = receive_ready(connection, runtime);
             }
@@ -310,10 +382,15 @@ void run(int listener, chat::AuthWorker& auth) {
             }
             const auto now = Clock::now();
             if (connection.incomplete_since && now - *connection.incomplete_since > std::chrono::seconds(15)) {
+                connection.close_reason = "protocol_error";
                 alive = false;
             }
             if (!connection.outgoing.empty() && now - connection.last_write > std::chrono::seconds(30)) {
+                connection.close_reason = "slow_consumer";
                 alive = false;
+            }
+            if (!alive || connection.read_closed) {
+                depart(connection, runtime);
             }
             if (!alive || (connection.read_closed && connection.outgoing.empty())) {
                 runtime.pending_logins.erase(connection.id);

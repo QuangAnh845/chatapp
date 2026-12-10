@@ -4,6 +4,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace chat {
 
@@ -34,6 +35,7 @@ public:
     // Detaches the user once while allowing queued responses to drain.
     std::optional<UserIdentity> begin_close(ConnectionId id);
     std::optional<UserIdentity> disconnect(ConnectionId id);
+    std::vector<UserIdentity> online_users(ConnectionId exclude = 0) const;
 
 private:
     ConnectionId next_id_ = 1;

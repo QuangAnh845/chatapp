@@ -95,7 +95,7 @@ void receive_loop(int socket, std::atomic<bool>& running, std::atomic<bool>& fai
 }
 
 void help() {
-    print_line("Commands: /login <username> | /logout | /ping | /echo <text> | /raw <JSON> | /help | /quit");
+    print_line("Commands: /login <username> | /logout | /online | /ping | /echo <text> | /raw <JSON> | /help | /quit");
     print_line("Enter the password on the next line after /login. Chat is not implemented yet.");
 }
 
@@ -142,6 +142,8 @@ bool command(int socket, const std::string& line, std::size_t& sequence, bool& f
                 }
             } else if (line == "/logout") {
                 request["type"] = "LOGOUT";
+            } else if (line == "/online") {
+                request["type"] = "ONLINE_LIST";
             } else if (line == "/ping") {
                 request["type"] = "PING";
             } else if (line == "/echo" || line.rfind("/echo ", 0) == 0) {

@@ -23,10 +23,13 @@ int main() {
         check(sessions.begin_auth(second), "cannot authenticate second session");
         const chat::UserIdentity alice{"u1", "alice"};
         check(sessions.authenticate(first, alice) == chat::AuthOutcome::Accepted, "login failed");
+        check(sessions.online_users().size() == 1, "online snapshot missing user");
+        check(sessions.online_users(first).empty(), "online snapshot includes self");
         check(sessions.authenticate(second, alice) == chat::AuthOutcome::AlreadyOnline, "duplicate login accepted");
         check(sessions.find(second)->state == chat::SessionState::Connected, "duplicate login cannot retry");
         check(sessions.begin_close(first)->id == "u1", "logout lost identity");
         check(!sessions.begin_close(first), "logout detached twice");
+        check(sessions.online_users().empty(), "closing session still online");
         check(!sessions.begin_auth(first), "closing session accepted authentication");
         check(sessions.begin_auth(second), "second session cannot retry");
         check(sessions.authenticate(second, alice) == chat::AuthOutcome::Accepted, "logout did not release user");
