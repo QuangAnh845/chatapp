@@ -82,8 +82,8 @@ function Message({ note, privateChat = false }: { note: Note; privateChat?: bool
   if (note.system) return <p className="message-system">{note.text}</p>
   return <article className={`message-row ${note.mine === false ? 'received' : ''} ${note.status === 'failed' ? 'failed' : ''}`}>
     <div className="message-bubble">{note.text}</div>
-    <div className="message-meta"><time dateTime={note.time}>{clock(note.time)}</time>
-      {note.mine === false ? null : note.status === 'sending' ? <span>Đang gửi…</span> : note.status === 'failed' ? <span>Chưa gửi được</span> : privateChat ? <Check aria-label="Máy chủ đã nhận tin nhắn" /> : <CheckCheck aria-label="Đã nhận lại ghi chú" />}
+    <div className="message-meta"><time dateTime={note.time} title={new Date(note.time).toLocaleString('vi-VN')}>{privateChat && new Date(note.time).toDateString() !== new Date().toDateString() ? `${new Date(note.time).toLocaleDateString('vi-VN')} · ` : ''}{clock(note.time)}</time>
+      {note.mine === false ? null : note.status === 'sending' ? <span>Đang gửi…</span> : note.status === 'failed' ? <span>Chưa gửi được</span> : privateChat ? <Check aria-label="Đã lưu tin nhắn" /> : <CheckCheck aria-label="Đã nhận lại ghi chú" />}
     </div>
   </article>
 }
@@ -119,8 +119,10 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
   const canWrite = self || activeHere
   const switching = Boolean(chat.activeChat || chat.invitation)
   const byteCount = new TextEncoder().encode(draft).length
+  const history = chat.history[selected]
 
-  useEffect(() => { messagesEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [currentMessages.length, selected])
+  useEffect(() => { messagesEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [currentMessages.at(-1)?.id, selected])
+  useEffect(() => { if (selected !== 'self') void chat.loadHistory(selected) }, [selected])
   useEffect(() => { if (about) aboutDialog.current?.showModal(); else aboutDialog.current?.close() }, [about])
   useEffect(() => {
     if (chat.activeChat) {
@@ -213,11 +215,14 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
         {chat.error && <div className="workspace-error" role="alert"><Info /><span>{chat.error}</span><GlassIconButton size="sm" label="Đóng thông báo" onClick={chat.clearError} icon={<X />} /></div>}
         {chat.notice && <div className="chat-notice" role="status"><Info /><span>{chat.notice}</span><GlassIconButton size="sm" label="Đóng trạng thái trò chuyện" onClick={chat.clearNotice} icon={<X />} /></div>}
         <section className="message-history" aria-label="Tin nhắn" aria-live="polite">
+          {!self && (history?.loading || history?.failed || history?.before) && <div className="history-toolbar">
+            {history.loading ? <span role="status">Đang tải tin nhắn…</span> : <GlassButton size="sm" material="tinted" className="bg-slate-100 text-slate-600" onClick={() => void chat.loadHistory(selected, Boolean(history.before))}>{history.failed ? 'Tải lại lịch sử' : 'Xem tin nhắn cũ hơn'}</GlassButton>}
+          </div>}
           {currentMessages.length > 0 ? <>
-            <div className="date-divider"><span />Hôm nay<span /></div>
-            <div className="notes-intro"><LockKeyhole />{self ? 'Chỉ bạn nhìn thấy các ghi chú này.' : 'Nội dung chỉ giữ trong phiên đăng nhập hiện tại.'}</div>
+            <div className="date-divider"><span />{self ? 'Hôm nay' : 'Lịch sử trò chuyện'}<span /></div>
+            <div className="notes-intro"><LockKeyhole />{self ? 'Chỉ bạn nhìn thấy các ghi chú này.' : 'Tin nhắn được lưu để bạn xem lại.'}</div>
             <div className="message-stack">{notes.map(note => <Message key={note.id} note={note} privateChat={!self} />)}{notes.length === 0 && <p className="no-matches">Không có nội dung phù hợp.</p>}</div>
-          </> : <div className="conversation-welcome">
+          </> : !self && history?.loading ? null : <div className="conversation-welcome">
             <div className="welcome-illustration"><span className="welcome-orbit" /><span className="welcome-note"><NotebookPen /></span><span className="welcome-mini-icon"><Sparkles /></span><span className="welcome-tiny-star">✦</span></div>
             <span className="welcome-kicker">{self ? 'MỘT GÓC NHỎ CỦA RIÊNG BẠN' : 'MỘT KẾT NỐI MỚI'}</span>
             <h2>{self ? 'Ý tưởng hay, đừng để trôi.' : `Gửi một lời chào tới ${title}.`}</h2>
@@ -235,7 +240,7 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
             <GlassButton type="submit" material="tinted" className="w-10 bg-blue-600 !px-0 text-white" aria-label={self ? 'Gửi ghi chú' : 'Gửi tin nhắn'} disabled={!canWrite || !draft.trim() || byteCount > 4096 || sending || chat.chatBusy}><Send /></GlassButton>
           </form>
           {emojiOpen && <div className="emoji-picker" aria-label="Biểu tượng cảm xúc">{['👋', '😊', '💙', '✨', '👍', '🎉', '💡', '✅'].map(emoji => <GlassIconButton key={emoji} size="sm" label={`Chèn ${emoji}`} onClick={() => { setDraft(draft + emoji); setEmojiOpen(false); draftInput.current?.focus() }} icon={<span className="text-lg">{emoji}</span>} />)}</div>}
-          <div className={`composer-caption ${byteCount > 4096 ? 'over-limit' : ''}`}><span>{byteCount > 4096 ? self ? 'Ghi chú vượt giới hạn 4096 byte.' : 'Tin nhắn vượt giới hạn 4096 byte.' : self ? 'Ghi chú chỉ được giữ trong phiên hiện tại.' : 'Tin nhắn chỉ được giữ trong phiên hiện tại.'}</span><span>Enter để gửi <span className="caption-dot">·</span> Shift + Enter để xuống dòng</span></div>
+          <div className={`composer-caption ${byteCount > 4096 ? 'over-limit' : ''}`}><span>{byteCount > 4096 ? self ? 'Ghi chú vượt giới hạn 4096 byte.' : 'Tin nhắn vượt giới hạn 4096 byte.' : self ? 'Ghi chú chỉ được giữ trong phiên hiện tại.' : 'Tin nhắn được lưu trong cuộc trò chuyện.'}</span><span>Enter để gửi <span className="caption-dot">·</span> Shift + Enter để xuống dòng</span></div>
         </div>
       </main>
 
@@ -245,7 +250,7 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
         <div className="detail-divider" />
         <h3 className="detail-section-title">THÔNG TIN</h3>
         <div className="detail-info-row"><span className="detail-info-icon"><NotebookPen /></span><div><strong>{self ? 'Dành riêng cho bạn' : 'Kết nối trực tiếp'}</strong><p>{self ? 'Ghi lại những điều quan trọng' : 'Cập nhật trạng thái theo thời gian thực'}</p></div></div>
-        <div className="detail-info-row"><span className="detail-info-icon"><LockKeyhole /></span><div><strong>Chỉ trong phiên hiện tại</strong><p>{self ? 'Ghi chú sẽ xoá khi đăng xuất' : 'Nội dung sẽ xoá khi đăng xuất'}</p></div></div>
+        <div className="detail-info-row"><span className="detail-info-icon"><LockKeyhole /></span><div><strong>{self ? 'Chỉ trong phiên hiện tại' : 'Lịch sử trò chuyện'}</strong><p>{self ? 'Ghi chú sẽ xoá khi đăng xuất' : 'Đăng nhập lại để xem tin nhắn cũ'}</p></div></div>
         <div className="detail-tip"><Sparkles /><strong>{self ? 'Một ý tưởng nhỏ mỗi ngày' : 'Mọi kết nối đều có ý nghĩa'}</strong><p>{self ? 'Đôi khi, chỉ cần viết ra là mọi thứ đã rõ ràng hơn một chút.' : 'Mỗi người tham gia một cuộc chat riêng. Bạn có thể kết thúc và chuyển sang người khác.'}</p></div>
         <div className="detail-bottom"><span className="detail-bottom-title">ĐANG ĐĂNG NHẬP</span><div><Avatar name={chat.user.username} size="small" online /><span><strong>{displayName(chat.user.username)}</strong><small>Tài khoản của bạn</small></span><GlassIconButton size="sm" tone="danger" label="Đăng xuất" disabled={chat.loggingOut} onClick={() => void chat.logout()} icon={<LogOut />} /></div></div>
       </aside>}

@@ -19,8 +19,9 @@ Chức năng hiện hoạt động:
 - Tin nhắn hai chiều, emoji, tìm tin, xuống dòng, kết thúc và chuyển sang người khác.
 - Thông báo khi bên kia kết thúc, logout hoặc ngắt kết nối; bản nháp riêng từng người.
 - Tab **Tất cả** giữ người đã chat khi họ offline, kể cả sau tải lại/đăng nhập lại.
-  Tab **Online** chỉ hiện người đang kết nối. Danh sách người đã chat lưu trong
-  localStorage theo từng tài khoản trên trình duyệt này, chỉ gồm ID và username.
+  Tab **Online** chỉ hiện người đang kết nối. Người có tin nhắn đã lưu được tải
+  từ server, kể cả trên trình duyệt khác. Chat chưa có tin nhắn vẫn nhớ ID/username
+  trong localStorage theo tài khoản trên trình duyệt này.
 
 Ghi chú là nội dung trong bộ nhớ của cửa sổ hiện tại, không phải lịch sử được
 lưu trong SQLite. Reload, đóng trang, mất kết nối hoặc logout sẽ làm mất ghi chú.
@@ -31,9 +32,13 @@ người nhận bấm **Chấp nhận** để mở ô soạn tin. Một user ch�
 lời mời chờ. Chọn người khác rồi **Chuyển cuộc trò chuyện** sẽ kết thúc chat cũ
 trước khi gửi lời mời mới. Nút dấu X trên header **Kết thúc trò chuyện** giữ tài khoản online.
 
-Lịch sử tin nhắn giữ trong bộ nhớ cửa sổ trong phiên đăng nhập, kể cả sau khi kết
-thúc một chat. Reload, logout hoặc mất kết nối sẽ xoá lịch sử; server không lưu
-hay phát lại tin. Dấu tick chỉ xác nhận server đã nhận, không xác nhận đã đọc.
+Tin nhắn riêng được lưu trong SQLite ở server. Chọn người đã chat để xem lại,
+kể cả khi họ offline hoặc bạn đã reload/logout. Mỗi trang tối đa 20 tin và được
+giới hạn theo byte; bấm **Xem tin nhắn cũ hơn** để tải tiếp. Dấu tick xác nhận
+đã lưu, không xác nhận đã đọc. Chỉ hai người tham gia đọc được lịch sử của họ.
+Server tự thêm bảng lịch sử khi khởi động, giữ nguyên tài khoản hiện có.
+Xem [HISTORY.md](HISTORY.md). Tin từ các phiên trước khi triển khai lưu trữ không
+thể khôi phục; ghi chú cá nhân vẫn chỉ giữ trong phiên.
 Chat nhóm chưa được triển khai.
 
 ## 2. Kiến trúc
@@ -44,6 +49,8 @@ flowchart LR
     Bridge <-->|TCP: header 4 byte + JSON| Server[C++ poll server]
     Server --- Worker[Worker xác thực]
     Worker --- DB[(SQLite)]
+    Server --- History[Worker lịch sử]
+    History --- DB
 ```
 
 Trình duyệt không mở raw TCP socket như client C++. Mỗi kết nối WebSocket có
@@ -123,7 +130,7 @@ Trên Ubuntu thiếu thư viện chạy Chromium, cài một lần bằng
 
 - Node test: 6 tình huống framing và bridge, gồm UTF-8, dữ liệu chia nhỏ/gộp,
   socket riêng mỗi tab, đóng tab giải phóng TCP, từ chối origin khác và frame lỗi.
-- Playwright: 10 tình huống GUI với server C++ và SQLite thật. Kiểm tra đăng nhập,
+- Playwright: 11 tình huống GUI với server C++ và SQLite thật. Kiểm tra đăng nhập,
   hai user online/offline, ghi chú, tìm kiếm, logout, lỗi mật khẩu, phiên trùng,
   mobile, emoji, mất kết nối, giới hạn byte UTF-8 và HTML hiển thị như văn bản.
   Tab đang chọn được kiểm tra độ tương phản khi hệ điều hành dùng chế độ tối/sáng.
@@ -131,6 +138,8 @@ Trên Ubuntu thiếu thư viện chạy Chromium, cài một lần bằng
   chuyển chat, bản nháp riêng, đóng tab, từ chối/hủy/kết thúc và nhận lời mời trên mobile.
   Một tình huống kiểm tra người offline vẫn ở Tất cả sau làm mới/tải lại/đăng nhập,
   không ở Online, không lộ sang tài khoản khác và không bị trùng khi online lại.
+  Một tình huống gửi 22 tin, reload/login, tải trang cũ, đăng nhập ở context mới
+  không có localStorage, kiểm tra người gửi/người nhận và tách lịch sử giữa các tài khoản.
 - Browser test tự seed database tạm, chọn cổng TCP khả dụng và khởi động UI trên
   5173. Nếu giao diện đang chạy trên 5173, có thể dùng cổng riêng cho kiểm thử:
   `UI_TEST_PORT=5174 npm run test:e2e`.

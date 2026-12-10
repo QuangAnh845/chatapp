@@ -5,7 +5,7 @@
 M0 và M1 đã có server `poll()`/nonblocking, client nhận trên thread riêng,
 SQLite/libsodium, xác thực qua worker, quản lý phiên và danh sách online.
 Các thao tác chạy được: PING, ECHO, LOGIN, LOGOUT, ONLINE_LIST, CHAT_REQUEST,
-CHAT_ACCEPT, CHAT_REJECT, PRIVATE_MESSAGE và CHAT_END.
+CHAT_ACCEPT, CHAT_REJECT, PRIVATE_MESSAGE, CHAT_END, CHAT_LIST và CHAT_HISTORY.
 Nhóm và heartbeat chưa triển khai. ECHO chỉ trả về chính người gửi.
 Ngoài client terminal, có giao diện React dùng chung server C++; xem [UI.md](UI.md).
 
@@ -52,6 +52,8 @@ CTest chạy:
 - `private_chat`: quyền, giữ chỗ, hết hạn sau 60 giây và dọn chat/lời mời khi ngắt.
 - `private_chat_integration`: 8 tình huống TCP/CLI chat riêng, cách ly người ngoài,
   từ chối/hủy/chuyển chat, tranh chấp lời mời, logout/reset và kiểm tra đầu vào.
+- `history_integration`: 7 tình huống lưu tin qua restart, phân quyền/phân trang,
+  database bị khóa, lỗi commit, giới hạn 32 công việc và logout khi đang ghi.
 
 Script test tự khởi động và dọn server/client, không dùng cổng cố định hay thư viện pip.
 

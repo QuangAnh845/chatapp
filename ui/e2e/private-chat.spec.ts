@@ -126,7 +126,7 @@ test('all conversations keeps offline contacts after refresh and login without l
     await other.getByRole('button', { name: 'Chấp nhận', exact: true }).click()
     await other.getByLabel('Nội dung tin nhắn').fill('Vẫn xem được tin khi Bob offline.')
     await other.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click()
-    await expect(page.locator('.message-bubble')).toHaveText('Vẫn xem được tin khi Bob offline.')
+    await expect(page.locator('.message-bubble').filter({ hasText: 'Vẫn xem được tin khi Bob offline.' })).toHaveCount(1)
     await other.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
 
     const offlineRow = page.getByRole('button', { name: 'Bob Hiện không online', exact: true })
@@ -137,16 +137,16 @@ test('all conversations keeps offline contacts after refresh and login without l
     await expect(offlineRow).toHaveCount(0)
     await page.getByRole('radio', { name: 'Tất cả', exact: true }).click()
     await offlineRow.click()
-    await expect(page.locator('.message-bubble')).toHaveText('Vẫn xem được tin khi Bob offline.')
+    await expect(page.locator('.message-bubble').filter({ hasText: 'Vẫn xem được tin khi Bob offline.' })).toHaveCount(1)
     await expect(page.getByLabel('Nội dung tin nhắn')).toBeDisabled()
     await expect(page.getByRole('button', { name: 'Mời trò chuyện', exact: true })).toBeDisabled()
 
-    // Reload creates a new session: the contact remains, while message history is still session-only.
+    // Both the contact and saved messages remain after a new login.
     await page.reload()
     await login(page, 'alice')
     await expect(offlineRow).toBeVisible()
     await offlineRow.click()
-    await expect(page.locator('.message-bubble')).toHaveCount(0)
+    await expect(page.locator('.message-bubble').filter({ hasText: 'Vẫn xem được tin khi Bob offline.' })).toHaveCount(1)
     await expect(page.getByRole('heading', { name: 'Bob', exact: true }).first()).toBeVisible()
     await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
     await login(page, 'charlie')
@@ -161,4 +161,58 @@ test('all conversations keeps offline contacts after refresh and login without l
     await page.getByRole('radio', { name: /^Online/ }).click()
     await expect(page.getByRole('button', { name: /^Bob Đang online/ })).toBeVisible()
   } finally { await otherContext.close() }
+})
+
+test('saved messages survive reload and a new browser and older messages can be loaded', async ({ page, browser }) => {
+  test.setTimeout(60000) // Exercise real sends plus multiple logins and paginated reads.
+  const receiverContext = await browser.newContext()
+  const freshContext = await browser.newContext()
+  const receiver = await receiverContext.newPage()
+  const fresh = await freshContext.newPage()
+  const texts = Array.from({ length: 22 }, (_, index) => `Tin đã lưu ${index + 1}: tiếng Việt 👋 <script>text</script>`)
+  try {
+    await login(page, 'heidi')
+    await login(receiver, 'ivan')
+    await page.getByRole('button', { name: /^Ivan Đang online/ }).click()
+    await page.getByRole('button', { name: 'Mời trò chuyện', exact: true }).click()
+    await receiver.getByRole('button', { name: 'Chấp nhận', exact: true }).click()
+    for (const [index, text] of texts.entries()) {
+      await page.getByLabel('Nội dung tin nhắn').fill(text)
+      await page.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click()
+      await expect(page.getByLabel('Đã lưu tin nhắn', { exact: true })).toHaveCount(index + 1)
+    }
+    await expect(receiver.locator('.message-row.received .message-bubble')).toHaveCount(22)
+    await receiver.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Ivan Hiện không online', exact: true })).toBeVisible()
+    await page.reload()
+    await login(page, 'heidi')
+    await page.getByRole('button', { name: 'Ivan Hiện không online', exact: true }).click()
+    await expect(page.locator('.message-bubble')).toHaveCount(20)
+    await page.getByRole('button', { name: 'Xem tin nhắn cũ hơn', exact: true }).click()
+    await expect(page.locator('.message-bubble')).toHaveCount(22)
+    expect(await page.locator('.message-bubble').allTextContents()).toEqual(texts)
+    await expect(page.getByRole('button', { name: 'Xem tin nhắn cũ hơn', exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+
+    // This context has no previous localStorage: contacts and content come from SQLite.
+    await login(fresh, 'heidi')
+    await fresh.getByRole('button', { name: 'Ivan Hiện không online', exact: true }).click()
+    await expect(fresh.locator('.message-bubble')).toHaveCount(20)
+    await fresh.getByRole('button', { name: 'Xem tin nhắn cũ hơn', exact: true }).click()
+    await expect(fresh.locator('.message-bubble')).toHaveCount(22)
+    expect(await fresh.locator('.message-bubble').allTextContents()).toEqual(texts)
+    await mkdir('artifacts', { recursive: true })
+    await fresh.screenshot({ path: 'artifacts/chat-history.png', fullPage: true })
+    await login(receiver, 'ivan')
+    await receiver.getByRole('button', { name: /^Heidi Đang online/ }).click()
+    await expect(receiver.locator('.message-row.received .message-bubble')).toHaveCount(20)
+    await receiver.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+    await fresh.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+    await login(fresh, 'judy')
+    await expect(fresh.getByRole('button', { name: /^Ivan / })).toHaveCount(0)
+    await expect(fresh.locator('.message-bubble')).toHaveCount(0)
+  } finally {
+    await receiverContext.close()
+    await freshContext.close()
+  }
 })
