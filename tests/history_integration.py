@@ -8,66 +8,12 @@ import subprocess
 import tempfile
 import unittest
 
-from private_chat_integration import Peer
+from peer import Peer
 
 
-class HistoryTests(unittest.TestCase):
-    def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="chatapp-history-")
-        self.db = str(Path(self.temporary.name) / "chatapp.sqlite3")
-        subprocess.run([SEED, self.db], check=True, capture_output=True, timeout=20)
-        self.peers = []
-        self.start_server()
+from server_case import ChatServerTests
 
-    def start_server(self):
-        self.server = subprocess.Popen([SERVER, "127.0.0.1", "0", self.db], stdout=subprocess.PIPE,
-                                       stderr=subprocess.PIPE, text=True)
-        if not select.select([self.server.stdout], [], [], 5)[0]:
-            self.server.kill()
-            raise RuntimeError("history server startup timed out")
-        line = self.server.stdout.readline()
-        self.assertTrue(line.startswith("LISTENING "), line)
-        self.port = int(line.split()[2])
-
-    def stop_server(self):
-        for peer in self.peers:
-            peer.close()
-        self.peers = []
-        self.server.terminate()
-        self.assertEqual(self.server.wait(timeout=10), 0)
-        self.server.stdout.close()
-        self.server.stderr.close()
-
-    def tearDown(self):
-        self.stop_server()
-        self.temporary.cleanup()
-
-    def peer(self, username=None):
-        peer = Peer(self.port)
-        self.peers.append(peer)
-        return peer.login(username) if username else peer
-
-    def start_chat(self, a, b):
-        invite = self.result(a.call("CHAT_REQUEST", {"target_user_id": b.user["user_id"]}))["chat_request_id"]
-        b.event("CHAT_REQUESTED")
-        conversation = self.result(b.call("CHAT_ACCEPT", {"chat_request_id": invite}))["conversation_id"]
-        a.event("CHAT_STARTED")
-        b.event("CHAT_STARTED")
-        return conversation
-
-    def result(self, response):
-        self.assertEqual(response["type"], "RESPONSE", response)
-        return response["payload"]["result"]
-
-    def send(self, a, b, conversation, text):
-        result = self.result(a.call("PRIVATE_MESSAGE", {"conversation_id": conversation, "text": text}))
-        for peer in (a, b):
-            self.assertEqual(peer.event("PRIVATE_MESSAGE")["message_id"], result["message_id"])
-        return result["message_id"]
-
-    def history(self, actor, peer, **extra):
-        return self.result(actor.call("CHAT_HISTORY", {"peer_user_id": peer.user["user_id"], **extra}))
-
+class HistoryTests(ChatServerTests):
     def test_history_survives_logout_and_server_restart_and_ids_do_not_collide(self):
         a, b = self.peer("alice"), self.peer("bob")
         conversation = self.start_chat(a, b)
@@ -75,7 +21,7 @@ class HistoryTests(unittest.TestCase):
         self.send(b, a, conversation, "Chào Alice! Tin nhắn được lưu.")
         bob_user = b.user
         self.result(b.call("LOGOUT"))
-        self.assertEqual(a.event("CHAT_ENDED")["reason"], "logout")
+        self.assertEqual(a.event("USER_OFFLINE")["reason"], "logout")
         self.assertEqual(self.result(a.call("CHAT_LIST"))["users"], [bob_user])
         self.assertEqual(len(self.history(a, b)["messages"]), 2)
         self.stop_server()
@@ -126,21 +72,22 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(a.call("CHAT_HISTORY", {"peer_user_id": b.user["user_id"], "before": cursor})["payload"]["code"], "INVALID_REQUEST")
         self.assertEqual(a.call("CHAT_HISTORY", {"peer_user_id": "missing"})["payload"]["code"], "NOT_FOUND")
 
-    def test_write_wait_does_not_block_ping_and_message_precedes_end(self):
+    def test_write_wait_does_not_block_ping_and_message_precedes_offline(self):
         a, b = self.peer("alice"), self.peer("bob")
         conversation = self.start_chat(a, b)
         with sqlite3.connect(self.db) as database:
             database.execute("BEGIN IMMEDIATE")
-            pending = a.begin("PRIVATE_MESSAGE", {"conversation_id": conversation, "text": "Đang chờ database"})
-            ended = a.begin("CHAT_END", {"conversation_id": conversation})
-            self.assertTrue(self.result(a.call("PING"))["pong"])
+            pending = a.begin("PRIVATE_MESSAGE", {"peer_user_id": conversation, "text": "Đang chờ database"})
+            ended = a.begin("LOGOUT")
+            self.assertTrue(self.result(b.call("PING"))["pong"])
             self.assertTrue(b.quiet("PRIVATE_MESSAGE"))
             database.commit()
         self.result(a.response(pending))
         self.result(a.response(ended))
-        message = b.take(lambda event: event["type"] in ("PRIVATE_MESSAGE", "CHAT_ENDED"))
+        message = b.take(lambda event: event["type"] in ("PRIVATE_MESSAGE", "USER_OFFLINE"))
         self.assertEqual(message["type"], "PRIVATE_MESSAGE")
-        self.assertEqual(b.event("CHAT_ENDED")["reason"], "user_ended")
+        self.assertEqual(b.event("USER_OFFLINE")["reason"], "logout")
+        a = self.peer("alice")
         self.assertEqual(len(self.history(a, b)["messages"]), 1)
 
     def test_failed_commit_is_not_acknowledged_or_broadcast_and_can_be_retried(self):
@@ -148,7 +95,7 @@ class HistoryTests(unittest.TestCase):
         conversation = self.start_chat(a, b)
         with sqlite3.connect(self.db) as database:
             database.execute("BEGIN IMMEDIATE")
-            response = a.call("PRIVATE_MESSAGE", {"conversation_id": conversation, "text": "Không được báo đã gửi"})
+            response = a.call("PRIVATE_MESSAGE", {"peer_user_id": conversation, "text": "Không được báo đã gửi"})
             self.assertEqual(response["payload"]["code"], "INTERNAL_ERROR")
             database.rollback()
         self.assertTrue(b.quiet("PRIVATE_MESSAGE"))
@@ -161,7 +108,7 @@ class HistoryTests(unittest.TestCase):
         conversation = self.start_chat(a, b)
         with sqlite3.connect(self.db) as database:
             database.execute("BEGIN IMMEDIATE")
-            pending = [a.begin("PRIVATE_MESSAGE", {"conversation_id": conversation, "text": f"Tin chờ {index}"}) for index in range(35)]
+            pending = [a.begin("PRIVATE_MESSAGE", {"peer_user_id": conversation, "text": f"Tin chờ {index}"}) for index in range(35)]
             self.result(a.call("PING")) # The server has now processed the preceding requests.
             database.commit()
         responses = [a.response(identifier) for identifier in pending]
@@ -179,14 +126,13 @@ class HistoryTests(unittest.TestCase):
         conversation = self.start_chat(a, b)
         with sqlite3.connect(self.db) as database:
             database.execute("BEGIN IMMEDIATE")
-            pending = a.begin("PRIVATE_MESSAGE", {"conversation_id": conversation, "text": "Tin ngay trước logout"})
+            pending = a.begin("PRIVATE_MESSAGE", {"peer_user_id": conversation, "text": "Tin ngay trước logout"})
             logout = a.begin("LOGOUT")
             self.result(b.call("PING"))
             database.commit()
         self.result(a.response(pending))
         self.result(a.response(logout))
-        self.assertEqual(b.take(lambda event: event["type"] in ("PRIVATE_MESSAGE", "CHAT_ENDED"))["type"], "PRIVATE_MESSAGE")
-        self.assertEqual(b.event("CHAT_ENDED")["reason"], "logout")
+        self.assertEqual(b.take(lambda event: event["type"] in ("PRIVATE_MESSAGE", "USER_OFFLINE"))["type"], "PRIVATE_MESSAGE")
         b.event("USER_OFFLINE")
         again = self.peer("alice")
         self.assertTrue(again.quiet("PRIVATE_MESSAGE"))
@@ -198,5 +144,5 @@ if __name__ == "__main__":
     parser.add_argument("--server", required=True)
     parser.add_argument("--seed", required=True)
     args, remaining = parser.parse_known_args()
-    SERVER, SEED = str(Path(args.server).resolve()), str(Path(args.seed).resolve())
+    HistoryTests.SERVER, HistoryTests.SEED = str(Path(args.server).resolve()), str(Path(args.seed).resolve())
     unittest.main(argv=[__file__, *remaining], verbosity=2)

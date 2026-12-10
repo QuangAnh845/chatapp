@@ -15,22 +15,21 @@ Chức năng hiện hoạt động:
 - Ghi chú cá nhân: gửi ECHO tới server, hiển thị kết quả, trạng thái đang gửi/lỗi,
   tìm nội dung, emoji, Enter gửi và Shift+Enter xuống dòng.
 - Đăng xuất, xử lý mất kết nối và xoá ghi chú khỏi bộ nhớ khi phiên kết thúc.
-- Mời chat riêng, chấp nhận/từ chối, hủy và nhận thông báo lời mời hết hạn sau 60 giây.
-- Tin nhắn hai chiều, emoji, tìm tin, xuống dòng, kết thúc và chuyển sang người khác.
-- Thông báo khi bên kia kết thúc, logout hoặc ngắt kết nối; bản nháp riêng từng người.
-- Tab **Tất cả** giữ người đã chat khi họ offline, kể cả sau tải lại/đăng nhập lại.
-  Tab **Online** chỉ hiện người đang kết nối. Người có tin nhắn đã lưu được tải
-  từ server, kể cả trên trình duyệt khác. Chat chưa có tin nhắn vẫn nhớ ID/username
-  trong localStorage theo tài khoản trên trình duyệt này.
+- Tìm người mới bằng username như @bob, gửi/chấp nhận/từ chối kết bạn.
+- Yêu cầu nhận được hiện trên banner và trong cửa sổ Tìm bạn mới, giữ khi offline.
+- Bạn bè gửi tin trực tiếp, kể cả khi người kia offline, không có lời mời mở chat.
+- Chuyển nhiều người, bản nháp riêng, emoji, tìm lịch sử và tải thêm tin cũ.
+- Tab Tất cả chứa bạn bè online/offline; Online lọc bạn đang kết nối. Danh sách
+  bạn bè lấy từ SQLite, có cả trên trình duyệt mới và khi chưa có tin nhắn.
 
 Ghi chú là nội dung trong bộ nhớ của cửa sổ hiện tại, không phải lịch sử được
 lưu trong SQLite. Reload, đóng trang, mất kết nối hoặc logout sẽ làm mất ghi chú.
 Không có tài khoản đăng nhập hoặc dữ liệu tin nhắn giả trong giao diện.
 
-Chat riêng được xử lý bởi server C++. Chọn user online rồi **Mời trò chuyện**;
-người nhận bấm **Chấp nhận** để mở ô soạn tin. Một user chỉ có một chat hoặc
-lời mời chờ. Chọn người khác rồi **Chuyển cuộc trò chuyện** sẽ kết thúc chat cũ
-trước khi gửi lời mời mới. Nút dấu X trên header **Kết thúc trò chuyện** giữ tài khoản online.
+Bấm biểu tượng **Tìm bạn mới**, nhập @bob, **Tìm kiếm** → **Kết bạn**. Bob bấm
+**Chấp nhận kết bạn** trên banner hoặc trong danh sách yêu cầu nhận được. Chọn Bob
+ở Tất cả để nhắn tin; ô soạn vẫn hoạt động khi Bob offline. Yêu cầu không có hạn
+60 giây và không bị hủy khi đóng ứng dụng. Không tự kết bạn khi gửi yêu cầu.
 
 Tin nhắn riêng được lưu trong SQLite ở server. Chọn người đã chat để xem lại,
 kể cả khi họ offline hoặc bạn đã reload/logout. Mỗi trang tối đa 20 tin và được
@@ -134,12 +133,9 @@ Trên Ubuntu thiếu thư viện chạy Chromium, cài một lần bằng
   hai user online/offline, ghi chú, tìm kiếm, logout, lỗi mật khẩu, phiên trùng,
   mobile, emoji, mất kết nối, giới hạn byte UTF-8 và HTML hiển thị như văn bản.
   Tab đang chọn được kiểm tra độ tương phản khi hệ điều hành dùng chế độ tối/sáng.
-  Ba tình huống chat riêng kiểm tra ba browser, BUSY, không lộ tin cho người ngoài,
-  chuyển chat, bản nháp riêng, đóng tab, từ chối/hủy/kết thúc và nhận lời mời trên mobile.
-  Một tình huống kiểm tra người offline vẫn ở Tất cả sau làm mới/tải lại/đăng nhập,
-  không ở Online, không lộ sang tài khoản khác và không bị trùng khi online lại.
-  Một tình huống gửi 22 tin, reload/login, tải trang cũ, đăng nhập ở context mới
-  không có localStorage, kiểm tra người gửi/người nhận và tách lịch sử giữa các tài khoản.
+  Năm tình huống bạn bè kiểm tra tìm username offline/yêu cầu qua login, từ chối,
+  nhắn offline hai chiều và xem lại trên context mới, nhiều bạn/bản nháp riêng,
+  không lộ tin sang người khác, Tất cả/Online, mobile và phân trang 22 tin đã lưu.
 - Browser test tự seed database tạm, chọn cổng TCP khả dụng và khởi động UI trên
   5173. Nếu giao diện đang chạy trên 5173, có thể dùng cổng riêng cho kiểm thử:
   `UI_TEST_PORT=5174 npm run test:e2e`.
@@ -154,9 +150,8 @@ Kiểm thử này chưa nghiệm thu nhóm, heartbeat hoặc demo hai máy.
 ui/src/App.tsx                Màn hình đăng nhập và workspace
 ui/src/components/glass-icon-button.tsx Nút biểu tượng dùng chung: kính, hover/nhấn, active/disabled
 ui/src/index.css              Bố cục và phong cách giao diện
-ui/src/hooks/use-chat.ts      Trạng thái user, online, ghi chú, lời mời và chat riêng
+ui/src/hooks/use-chat.ts      User, online, bạn bè/yêu cầu, tìm username, ghi chú và lịch sử
 ui/src/lib/connection.ts      WebSocket, request_id và timeout
-ui/src/lib/conversation-contacts.ts Danh sách người đã chat trong localStorage theo tài khoản
 ui/src/components/liquid-glass/ Thành phần gốc được cài từ Liquid Glass UI
 ui/bridge/                    HTTP static server, WebSocket–TCP, framing
 ui/scripts/                   Chạy dev và server kiểm thử

@@ -59,57 +59,24 @@ struct InputState {
 struct ChatState {
     std::mutex mutex;
     std::map<std::string, std::string> users;
-    std::string conversation;
-    std::string invitation;
-    bool incoming = false;
-    std::string switch_target;
-    std::string switch_wait_id;
-    bool switch_ready = false;
 };
-
 void update_chat_state(const chat::Json& message, ChatState& state) {
     const std::lock_guard<std::mutex> lock(state.mutex);
     const auto type = message.value("type", "");
     const auto& payload = message.at("payload");
+    const auto remember = [&](const chat::Json& user) {
+        if (user.is_object()) state.users[user.at("username").get<std::string>()] = user.at("user_id").get<std::string>();
+    };
     if (type == "RESPONSE") {
         const auto operation = payload.value("operation", "");
         const auto& result = payload.at("result");
-        if (operation == "LOGIN" || operation == "ONLINE_LIST") {
-            state.users.clear();
-            for (const auto& user : result.at(operation == "LOGIN" ? "online_users" : "users")) {
-                state.users[user.at("username").get<std::string>()] = user.at("user_id").get<std::string>();
-            }
-        } else if (operation == "CHAT_REQUEST") {
-            state.invitation = result.at("chat_request_id").get<std::string>();
-            state.incoming = false;
-        }
-        if (message.value("request_id", "") == state.switch_wait_id && !state.switch_wait_id.empty()) {
-            state.switch_wait_id.clear();
-            state.switch_ready = true;
-        }
-    } else if (type == "ERROR" && message.contains("request_id") && message["request_id"] == state.switch_wait_id) {
-        state.switch_target.clear();
-        state.switch_wait_id.clear();
-        state.switch_ready = false;
-    } else if (type == "USER_ONLINE") {
-        const auto& user = payload.at("user");
-        state.users[user.at("username").get<std::string>()] = user.at("user_id").get<std::string>();
-    } else if (type == "USER_OFFLINE") {
-        for (auto it = state.users.begin(); it != state.users.end();) {
-            if (it->second == payload.at("user_id")) it = state.users.erase(it);
-            else ++it;
-        }
-    } else if (type == "CHAT_REQUESTED") {
-        state.invitation = payload.at("chat_request_id").get<std::string>();
-        state.incoming = true;
-    } else if (type == "CHAT_STARTED") {
-        state.conversation = payload.at("conversation_id").get<std::string>();
-        state.invitation.clear();
-    } else if (type == "CHAT_ENDED" && payload.at("conversation_id") == state.conversation) {
-        state.conversation.clear();
-    } else if (type == "CHAT_REQUEST_CLOSED" && payload.at("chat_request_id") == state.invitation) {
-        state.invitation.clear();
-    }
+        if (operation == "LOGIN" || operation == "ONLINE_LIST" || operation == "FRIEND_LIST" || operation == "CHAT_LIST") {
+            for (const auto& user : result.at(operation == "LOGIN" ? "online_users" : "users")) remember(user);
+        } else if (operation == "USER_SEARCH") remember(result.at("user"));
+    } else if (type == "USER_ONLINE") remember(payload.at("user"));
+    else if (type == "FRIEND_REQUESTED") { remember(payload.at("from_user")); remember(payload.at("to_user")); }
+    else if (type == "FRIEND_ACCEPTED") for (const auto& user : payload.at("users")) remember(user);
+    else if (type == "PRIVATE_MESSAGE") { remember(payload.at("sender")); remember(payload.at("recipient")); }
 }
 
 void print_line(const std::string& text) {
@@ -154,9 +121,9 @@ void receive_loop(int socket, std::atomic<bool>& running, std::atomic<bool>& fai
 
 void help() {
     print_line("Commands: /login <username> | /logout | /online | /ping | /echo <text> | /raw <JSON> | /help | /quit");
-    print_line("Chat: /chat <username> | /accept [request id] | /reject [request id] | /msg <text> | /end | /switch <username>");
-    print_line("History: /chats [after user id] | /history <user id> [before cursor]");
-    print_line("Enter the password on the next line after /login. Wait for CHAT_STARTED before /msg.");
+    print_line("Friends: /find <@username> | /add <@username or user id> | /requests | /accept <request id> | /reject <request id>");
+    print_line("Messages: /friends | /msg <@username or user id> <text> | /history <user id> [before cursor]");
+    print_line("Use /find or /friends first to resolve a username, including offline friends.");
 }
 
 bool command(int socket, const std::string& line, std::size_t& sequence, bool& failed, InputState& input, ChatState& state) {
@@ -200,41 +167,32 @@ bool command(int socket, const std::string& line, std::size_t& sequence, bool& f
                     print_line("[system] Password must contain 8..128 bytes.");
                     return true;
                 }
-            } else if (line.rfind("/chat ", 0) == 0 || line.rfind("/switch ", 0) == 0) {
-                const bool switching = line.rfind("/switch ", 0) == 0;
-                const auto target = line.substr(switching ? 8 : 6);
+            } else if (line.rfind("/find ", 0) == 0) {
+                request["type"] = "USER_SEARCH";
+                request["payload"] = {{"username", line.substr(6)}};
+            } else if (line == "/requests") {
+                request["type"] = "FRIEND_REQUESTS";
+            } else if (line.rfind("/accept ", 0) == 0 || line.rfind("/reject ", 0) == 0) {
+                request["type"] = "FRIEND_RESPOND";
+                request["payload"] = {{"friend_request_id", line.substr(8)}, {"accept", line.rfind("/accept ", 0) == 0}};
+            } else if (line == "/friends") {
+                request["type"] = "FRIEND_LIST";
+            } else if (line.rfind("/add ", 0) == 0 || line.rfind("/msg ", 0) == 0) {
+                const bool add = line.rfind("/add ", 0) == 0;
+                const auto arguments = line.substr(5);
+                const auto split = arguments.find(' ');
+                auto target = arguments.substr(0, split);
+                if (!target.empty() && target.front() == '@') target.erase(0, 1);
                 const std::lock_guard<std::mutex> lock(state.mutex);
                 const auto found = state.users.find(target);
-                if (found == state.users.end()) throw std::invalid_argument("user is not online; use /online first");
-                if (!state.switch_target.empty()) throw std::invalid_argument("a switch is already in progress");
-                if (switching && (!state.conversation.empty() || !state.invitation.empty())) {
-                    request["type"] = state.conversation.empty() && state.incoming ? "CHAT_REJECT" : "CHAT_END";
-                    request["payload"] = state.conversation.empty() ? chat::Json{{"chat_request_id", state.invitation}}
-                                                                   : chat::Json{{"conversation_id", state.conversation}};
-                    state.switch_target = target;
-                    state.switch_wait_id = request["request_id"].get<std::string>();
-                } else {
-                    request["type"] = "CHAT_REQUEST";
-                    request["payload"] = {{"target_user_id", found->second}};
+                if (found != state.users.end()) target = found->second;
+                else if (target.rfind("u_", 0) != 0) throw std::invalid_argument("unknown username; use /find or /friends first");
+                request["type"] = add ? "FRIEND_REQUEST" : "PRIVATE_MESSAGE";
+                request["payload"] = {{add ? "target_user_id" : "peer_user_id", target}};
+                if (!add) {
+                    if (split == std::string::npos) throw std::invalid_argument("use /msg <username> <text>");
+                    request["payload"]["text"] = arguments.substr(split + 1);
                 }
-            } else if (line == "/accept" || line.rfind("/accept ", 0) == 0 ||
-                       line == "/reject" || line.rfind("/reject ", 0) == 0) {
-                const std::lock_guard<std::mutex> lock(state.mutex);
-                const auto id = line.size() > 7 ? line.substr(8) : state.invitation;
-                if (id.empty()) throw std::invalid_argument("no pending invitation");
-                request["type"] = line.rfind("/accept", 0) == 0 ? "CHAT_ACCEPT" : "CHAT_REJECT";
-                request["payload"] = {{"chat_request_id", id}};
-            } else if (line.rfind("/msg ", 0) == 0) {
-                const std::lock_guard<std::mutex> lock(state.mutex);
-                if (state.conversation.empty()) throw std::invalid_argument("no active conversation");
-                request["type"] = "PRIVATE_MESSAGE";
-                request["payload"] = {{"conversation_id", state.conversation}, {"text", line.substr(5)}};
-            } else if (line == "/end") {
-                const std::lock_guard<std::mutex> lock(state.mutex);
-                if (state.conversation.empty() && state.invitation.empty()) throw std::invalid_argument("no active chat or invitation");
-                request["type"] = state.conversation.empty() && state.incoming ? "CHAT_REJECT" : "CHAT_END";
-                request["payload"] = state.conversation.empty() ? chat::Json{{"chat_request_id", state.invitation}}
-                                                               : chat::Json{{"conversation_id", state.conversation}};
             } else if (line == "/chats" || line.rfind("/chats ", 0) == 0) {
                 request["type"] = "CHAT_LIST";
                 if (line.size() > 6) request["payload"]["after_user_id"] = line.substr(7);
@@ -283,16 +241,6 @@ int run(int socket) {
         std::string pending;
         std::array<char, 4096> input{};
         while (running && !stop_requested) {
-            std::string switch_target;
-            {
-                const std::lock_guard<std::mutex> lock(state.mutex);
-                if (state.switch_ready) {
-                    switch_target = std::move(state.switch_target);
-                    state.switch_target.clear();
-                    state.switch_ready = false;
-                }
-            }
-            if (!switch_target.empty() && !command(socket, "/chat " + switch_target, sequence, send_failed, input_state, state)) break;
             pollfd stdin_event{STDIN_FILENO, POLLIN, 0};
             const int ready = ::poll(&stdin_event, 1, 100);
             if (ready < 0) {

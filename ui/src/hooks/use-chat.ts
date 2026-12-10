@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChatConnection, friendlyError, type HistoryPage, type LoginResult, type User } from '@/lib/connection'
-import { loadConversationContacts, rememberConversationContact } from '@/lib/conversation-contacts'
 
-export type Person = User & { online: boolean }
-export type Note = { id: string; text: string; time: string; status: 'sending' | 'sent' | 'failed'; mine?: boolean; system?: boolean }
-type Invitation = { id: string; peer: User; incoming: boolean; expiresAt: string }
-type ActiveChat = { id: string; peer: User }
+export type Person = User & { online: boolean; friend: boolean }
+export type Note = { id: string; text: string; time: string; status: 'sending' | 'sent' | 'failed'; mine?: boolean }
+export type FriendRequest = { friend_request_id: string; from_user: User; to_user: User }
+type SearchResult = { user: User | null; relationship: 'self' | 'friend' | 'incoming' | 'outgoing' | 'none'; friend_request_id?: string | null }
 type HistoryState = { loaded: boolean; loading: boolean; before: string | null; failed: boolean }
 
 export function useChat() {
@@ -14,221 +13,178 @@ export function useChat() {
   const [people, setPeople] = useState<Record<string, Person>>({})
   const [notes, setNotes] = useState<Note[]>([])
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [loggingIn, setLoggingIn] = useState(false)
   const [loggingOut, setLoggingOut] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const [friendBusy, setFriendBusy] = useState(false)
+  const friendLock = useRef(false)
   const leaving = useRef(false)
-  const signedIn = useRef(false)
   const identity = useRef<User | null>(null)
-  const activeRef = useRef<ActiveChat | null>(null)
-  const invitationRef = useRef<Invitation | null>(null)
-  const conversations = useRef(new Map<string, User>())
-  const [activeChat, setActiveChat] = useState<ActiveChat | null>(null)
-  const [invitation, setInvitation] = useState<Invitation | null>(null)
+  const [incoming, setIncoming] = useState<FriendRequest[]>([])
+  const [outgoing, setOutgoing] = useState<FriendRequest[]>([])
+  const [searchResult, setSearchResult] = useState<SearchResult | null>(null)
+  const [searching, setSearching] = useState(false)
+  const searchSequence = useRef(0)
   const [messages, setMessages] = useState<Record<string, Note[]>>({})
-  const [notice, setNotice] = useState('')
-  const [chatBusy, setChatBusy] = useState(false)
-  const busyRef = useRef(false)
   const [history, setHistory] = useState<Record<string, HistoryState>>({})
   const historyState = useRef<Record<string, HistoryState>>({})
 
-  function clearPrivate() {
-    activeRef.current = null
-    invitationRef.current = null
-    conversations.current.clear()
+  function clearSearch() { searchSequence.current++; setSearchResult(null); setSearching(false) }
+  function clearSession() {
     identity.current = null
-    setActiveChat(null)
-    setInvitation(null)
-    setMessages({})
-    setNotice('')
-    historyState.current = {}
-    setHistory({})
+    setPeople({}); setNotes([]); setIncoming([]); setOutgoing([]); setMessages({}); setNotice('')
+    historyState.current = {}; setHistory({}); clearSearch()
   }
-
-  function addSystem(peer: User, text: string, id: string) {
-    setMessages(current => ({ ...current, [peer.user_id]: [...(current[peer.user_id] ?? []),
-      { id, text, time: new Date().toISOString(), status: 'sent', system: true }] }))
+  function friendChanged(accepted: boolean, payload: Record<string, unknown>) {
+    const id = String(payload.friend_request_id)
+    setIncoming(current => current.filter(request => request.friend_request_id !== id))
+    setOutgoing(current => current.filter(request => request.friend_request_id !== id))
+    const peer = (payload.users as User[]).find(person => person.user_id !== identity.current?.user_id)
+    if (!peer || !identity.current) return
+    if (accepted) setPeople(current => ({ ...current, [peer.user_id]: { ...peer, online: current[peer.user_id]?.online ?? false, friend: true } }))
+    setSearchResult(current => current?.user?.user_id === peer.user_id ? { user: peer, relationship: accepted ? 'friend' : 'none' } : current)
+    setNotice(accepted ? `Bạn và ${peer.username} đã trở thành bạn bè.` : 'Yêu cầu kết bạn đã được từ chối.')
   }
 
   useEffect(() => {
     const unsubscribe = connection.subscribe(message => {
       if (message.type === 'USER_ONLINE') {
         const person = message.payload.user as User
-        setPeople(current => ({ ...current, [person.user_id]: { ...person, online: true } }))
+        setPeople(current => ({ ...current, [person.user_id]: { ...person, online: true, friend: current[person.user_id]?.friend ?? false } }))
       } else if (message.type === 'USER_OFFLINE') {
         const id = String(message.payload.user_id)
         setPeople(current => current[id] ? { ...current, [id]: { ...current[id], online: false } } : current)
-      } else if (message.type === 'CHAT_REQUESTED') {
-        const peer = message.payload.from_user as User
-        const next = { id: String(message.payload.chat_request_id), peer, incoming: true,
-          expiresAt: String(message.payload.expires_at) }
-        invitationRef.current = next
-        setInvitation(next)
-        setPeople(current => ({ ...current, [peer.user_id]: { ...peer, online: true } }))
-        setNotice('')
-      } else if (message.type === 'CHAT_STARTED') {
-        const users = message.payload.users as User[]
-        const peer = users.find(person => person.user_id !== identity.current?.user_id)
-        if (!peer || !identity.current) return
-        rememberConversationContact(identity.current.user_id, peer)
-        setPeople(current => ({ ...current, [peer.user_id]: { ...peer, online: true } }))
-        const next = { id: String(message.payload.conversation_id), peer }
-        conversations.current.set(next.id, peer)
-        activeRef.current = next
-        invitationRef.current = null
-        setActiveChat(next)
-        setInvitation(null)
-        setNotice('')
-        setError('')
-        addSystem(peer, 'Cuộc trò chuyện đã bắt đầu.', message.event_id ?? crypto.randomUUID())
+      } else if (message.type === 'FRIEND_REQUESTED') {
+        const request = message.payload as unknown as FriendRequest
+        setIncoming(current => current.some(item => item.friend_request_id === request.friend_request_id) ? current : [...current, request])
+        setSearchResult(current => current?.user?.user_id === request.from_user.user_id ? { ...current, relationship: 'incoming', friend_request_id: request.friend_request_id } : current)
+      } else if (message.type === 'FRIEND_ACCEPTED' || message.type === 'FRIEND_REJECTED') {
+        friendChanged(message.type === 'FRIEND_ACCEPTED', message.payload)
       } else if (message.type === 'PRIVATE_MESSAGE') {
-        const peer = conversations.current.get(String(message.payload.conversation_id))
-        if (!peer) return
         const sender = message.payload.sender as User
-        const note: Note = { id: String(message.payload.message_id), text: String(message.payload.text),
-          time: String(message.payload.sent_at), status: 'sent', mine: sender.user_id === identity.current?.user_id }
+        const recipient = message.payload.recipient as User
+        if (!identity.current) return
+        const mine = sender.user_id === identity.current.user_id
+        const peer = mine ? recipient : sender
+        const note: Note = { id: String(message.payload.message_id), text: String(message.payload.text), time: String(message.payload.sent_at), status: 'sent', mine }
+        setPeople(current => ({ ...current, [peer.user_id]: { ...peer, friend: true, online: current[peer.user_id]?.online ?? false } }))
         setMessages(current => {
           const previous = current[peer.user_id] ?? []
           return previous.some(item => item.id === note.id) ? current : { ...current, [peer.user_id]: [...previous, note] }
         })
-      } else if (message.type === 'CHAT_ENDED') {
-        const id = String(message.payload.conversation_id)
-        const peer = conversations.current.get(id)
-        if (!peer) return
-        const name = peer.username.charAt(0).toUpperCase() + peer.username.slice(1)
-        const reason = String(message.payload.reason)
-        const text = reason === 'user_ended'
-          ? message.payload.ended_by === identity.current?.user_id ? 'Bạn đã kết thúc cuộc trò chuyện.' : `${name} đã kết thúc cuộc trò chuyện.`
-          : reason === 'logout' ? `${name} đã đăng xuất. Cuộc trò chuyện kết thúc.` : `${name} đã mất kết nối. Cuộc trò chuyện kết thúc.`
-        if (activeRef.current?.id === id) { activeRef.current = null; setActiveChat(null) }
-        addSystem(peer, text, message.event_id ?? crypto.randomUUID())
-        setNotice(text)
-      } else if (message.type === 'CHAT_REQUEST_CLOSED') {
-        const current = invitationRef.current
-        if (!current || current.id !== message.payload.chat_request_id) return
-        const name = current.peer.username.charAt(0).toUpperCase() + current.peer.username.slice(1)
-        const reason = String(message.payload.reason)
-        const text = reason === 'expired' ? 'Lời mời đã hết hạn. Bạn có thể mời lại.'
-          : reason === 'rejected' ? current.incoming ? 'Bạn đã từ chối lời mời.' : `${name} đã từ chối lời mời.`
-          : reason === 'cancelled' ? current.incoming ? `${name} đã hủy lời mời.` : 'Bạn đã hủy lời mời.'
-          : `${name} đã ngắt kết nối. Lời mời đã đóng.`
-        invitationRef.current = null
-        setInvitation(null)
-        setNotice(text)
       } else if (message.type === 'BRIDGE_ERROR') {
         if (!leaving.current) setError(friendlyError(String(message.payload.code)))
       } else if (message.type === 'DISCONNECTED') {
-        if (signedIn.current && !leaving.current) setError('Bạn đã mất kết nối. Đăng nhập lại để tiếp tục nhé.')
-        signedIn.current = false
-        setUser(null)
-        setPeople({})
-        setNotes([])
-        clearPrivate()
+        if (identity.current && !leaving.current) setError('Bạn đã mất kết nối. Đăng nhập lại để tiếp tục nhé.')
+        setUser(null); clearSession()
       }
     })
     return () => { unsubscribe(); connection.close() }
   }, [connection])
 
+  async function refreshFriends(account: User) {
+    let after: string | null = null
+    do {
+      const page: { users: User[]; next_after_user_id: string | null } = await connection.request('FRIEND_LIST', after ? { after_user_id: after } : {})
+      if (identity.current !== account) return
+      setPeople(current => {
+        const updated = { ...current }
+        for (const person of page.users) updated[person.user_id] = { ...person, online: current[person.user_id]?.online ?? false, friend: true }
+        return updated
+      })
+      after = page.next_after_user_id
+    } while (after)
+    const requests = await connection.request<{ incoming: FriendRequest[]; outgoing: FriendRequest[] }>('FRIEND_REQUESTS')
+    if (identity.current === account) { setIncoming(requests.incoming); setOutgoing(requests.outgoing) }
+  }
+
   async function login(username: string, password: string) {
     const passwordBytes = new TextEncoder().encode(password).length
-    if (passwordBytes < 8 || passwordBytes > 128) {
-      setError('Mật khẩu chưa đúng định dạng. Vui lòng sử dụng mật khẩu được cấp.')
-      return
-    }
-    setLoggingIn(true)
-    setError('')
-    leaving.current = false
+    if (passwordBytes < 8 || passwordBytes > 128) { setError('Mật khẩu chưa đúng định dạng. Vui lòng sử dụng mật khẩu được cấp.'); return }
+    setLoggingIn(true); setError(''); leaving.current = false
     try {
       await connection.connect()
       const result = await connection.request<LoginResult>('LOGIN', { username, password })
-      setPeople(Object.fromEntries([
-        ...loadConversationContacts(result.user.user_id).map(person => [person.user_id, { ...person, online: false }] as const),
-        ...result.online_users.map(person => [person.user_id, { ...person, online: true }] as const),
-      ]))
-      setNotes([])
-      clearPrivate()
+      clearSession()
       identity.current = result.user
-      signedIn.current = true
+      setPeople(Object.fromEntries(result.online_users.map(person => [person.user_id, { ...person, online: true, friend: false }])))
       setUser(result.user)
-      // Saved messages also make the contact available on another browser.
-      let after: string | null = null
-      do {
-        const page: { users: User[]; next_after_user_id: string | null } = await connection.request('CHAT_LIST', after ? { after_user_id: after } : {})
-        if (identity.current !== result.user) return
-        setPeople(current => {
-          const updated = { ...current }
-          for (const person of page.users) updated[person.user_id] = current[person.user_id] ?? { ...person, online: false }
-          return updated
-        })
-        after = page.next_after_user_id
-      } while (after)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Chưa thể đăng nhập.')
-    } finally {
-      setLoggingIn(false)
-    }
+      await refreshFriends(result.user)
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Chưa thể đăng nhập.') }
+    finally { setLoggingIn(false) }
   }
-
   async function logout() {
-    leaving.current = true
-    setLoggingOut(true)
-    try { await connection.request('LOGOUT') } catch { /* Closing locally also releases the server session. */ }
-    connection.close()
-    signedIn.current = false
-    setUser(null)
-    setPeople({})
-    setNotes([])
-    clearPrivate()
-    setError('')
-    setLoggingOut(false)
+    leaving.current = true; setLoggingOut(true)
+    try { await connection.request('LOGOUT') } catch { /* A closed socket also releases the session. */ }
+    connection.close(); setUser(null); clearSession(); setError(''); setLoggingOut(false)
   }
-
   async function refresh() {
-    setRefreshing(true)
-    setError('')
+    const account = identity.current
+    if (!account) return
+    setRefreshing(true); setError('')
     try {
       const result = await connection.request<{ users: User[] }>('ONLINE_LIST')
+      if (identity.current !== account) return
       setPeople(current => {
         const updated = Object.fromEntries(Object.entries(current).map(([id, person]) => [id, { ...person, online: false }]))
-        for (const person of result.users) updated[person.user_id] = { ...person, online: true }
+        for (const person of result.users) updated[person.user_id] = { ...person, online: true, friend: current[person.user_id]?.friend ?? false }
         return updated
       })
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Chưa thể cập nhật danh sách.') }
+      await refreshFriends(account)
+    } catch (cause) { if (identity.current === account) setError(cause instanceof Error ? cause.message : 'Chưa thể cập nhật danh sách.') }
     finally { setRefreshing(false) }
   }
-
+  async function searchUser(username: string) {
+    const account = identity.current, sequence = ++searchSequence.current
+    if (!account) return
+    setSearching(true); setSearchResult(null); setError('')
+    try {
+      const result = await connection.request<SearchResult>('USER_SEARCH', { username: username.trim() })
+      if (identity.current === account && sequence === searchSequence.current) setSearchResult(result)
+    } catch (cause) { if (identity.current === account && sequence === searchSequence.current) setError(cause instanceof Error ? cause.message : 'Chưa tìm được người dùng.') }
+    finally { if (sequence === searchSequence.current) setSearching(false) }
+  }
+  async function friendAction(work: () => Promise<void>) {
+    if (friendLock.current) return
+    const account = identity.current
+    friendLock.current = true; setFriendBusy(true); setError('')
+    try { await work() }
+    catch (cause) { if (identity.current === account && !leaving.current) setError(cause instanceof Error ? cause.message : 'Chưa xử lý được yêu cầu kết bạn.') }
+    finally { friendLock.current = false; setFriendBusy(false) }
+  }
+  async function requestFriend(peer: User) {
+    await friendAction(async () => {
+      const account = identity.current
+      const request = await connection.request<FriendRequest>('FRIEND_REQUEST', { target_user_id: peer.user_id })
+      if (identity.current !== account) return
+      setOutgoing(current => current.some(item => item.friend_request_id === request.friend_request_id) ? current : [...current, request])
+      setSearchResult(current => current?.user?.user_id === peer.user_id ? { user: peer, relationship: 'outgoing', friend_request_id: request.friend_request_id } : current)
+      setNotice(`Đã gửi yêu cầu kết bạn tới @${peer.username}.`)
+    })
+  }
+  async function respondToFriend(requestId: string, accept: boolean) {
+    await friendAction(async () => { await connection.request('FRIEND_RESPOND', { friend_request_id: requestId, accept }) })
+  }
   async function sendNote(text: string) {
-    const id = crypto.randomUUID()
-    const time = new Date().toISOString()
+    const id = crypto.randomUUID(), time = new Date().toISOString()
     setNotes(current => [...current, { id, text, time, status: 'sending' }])
     try {
       const result = await connection.request<{ text: string }>('ECHO', { text })
       setNotes(current => current.map(note => note.id === id ? { ...note, text: result.text, status: 'sent' } : note))
-    } catch {
-      setNotes(current => current.map(note => note.id === id ? { ...note, status: 'failed' } : note))
-    }
+    } catch { setNotes(current => current.map(note => note.id === id ? { ...note, status: 'failed' } : note)) }
   }
-
   async function loadHistory(peerId: string, older = false) {
-    const account = identity.current
-    const state = historyState.current[peerId]
+    const account = identity.current, state = historyState.current[peerId]
     if (!account || state?.loading || (!older && state?.loaded) || (older && !state?.before)) return
-    const update = (next: HistoryState) => {
-      historyState.current = { ...historyState.current, [peerId]: next }
-      setHistory(historyState.current)
-    }
+    const update = (next: HistoryState) => { historyState.current = { ...historyState.current, [peerId]: next }; setHistory(historyState.current) }
     update({ loaded: state?.loaded ?? false, loading: true, before: state?.before ?? null, failed: false })
     try {
-      const page = await connection.request<HistoryPage>('CHAT_HISTORY', {
-        peer_user_id: peerId, ...(older && state?.before ? { before: state.before } : {}),
-      })
+      const page = await connection.request<HistoryPage>('CHAT_HISTORY', { peer_user_id: peerId, ...(older && state?.before ? { before: state.before } : {}) })
       if (identity.current !== account) return
       setMessages(current => {
-        const previous = current[peerId] ?? []
-        const known = new Set(previous.map(message => message.id))
-        const saved: Note[] = page.messages.filter(message => !known.has(message.message_id)).map(message => ({
-          id: message.message_id, text: message.text, time: message.sent_at, status: 'sent', mine: message.sender.user_id === account.user_id,
-        }))
+        const previous = current[peerId] ?? [], known = new Set(previous.map(message => message.id))
+        const saved: Note[] = page.messages.filter(message => !known.has(message.message_id)).map(message => ({ id: message.message_id, text: message.text, time: message.sent_at, status: 'sent', mine: message.sender.user_id === account.user_id }))
         return { ...current, [peerId]: [...saved, ...previous] }
       })
       update({ loaded: true, loading: false, before: page.next_before, failed: false })
@@ -238,60 +194,15 @@ export function useChat() {
       setError(cause instanceof Error ? cause.message : 'Chưa tải được lịch sử trò chuyện.')
     }
   }
-
-  async function performChat(work: () => Promise<void>) {
-    if (busyRef.current) return
-    busyRef.current = true
-    setChatBusy(true)
-    setError('')
-    setNotice('')
-    try { await work() }
-    catch (cause) { if (!leaving.current) setError(cause instanceof Error ? cause.message : 'Chưa thể xử lý cuộc trò chuyện.') }
-    finally { busyRef.current = false; setChatBusy(false) }
+  async function sendPrivate(peerId: string, text: string) {
+    const account = identity.current
+    if (!account || leaving.current) return false
+    try { await connection.request('PRIVATE_MESSAGE', { peer_user_id: peerId, text }); return true }
+    catch (cause) { if (identity.current === account && !leaving.current) setError(cause instanceof Error ? cause.message : 'Chưa gửi được tin nhắn.'); return false }
   }
 
-  async function endCurrent() {
-    const active = activeRef.current
-    const pending = invitationRef.current
-    if (active) await connection.request('CHAT_END', { conversation_id: active.id })
-    else if (pending) await connection.request(pending.incoming ? 'CHAT_REJECT' : 'CHAT_END', { chat_request_id: pending.id })
-  }
-
-  async function requestChat(peer: User) {
-    await performChat(async () => {
-      if (activeRef.current?.peer.user_id === peer.user_id || invitationRef.current?.peer.user_id === peer.user_id) return
-      await endCurrent()
-      const result = await connection.request<{ chat_request_id: string; expires_at: string }>('CHAT_REQUEST', { target_user_id: peer.user_id })
-      const next = { id: result.chat_request_id, peer, incoming: false, expiresAt: result.expires_at }
-      invitationRef.current = next
-      setInvitation(next)
-    })
-  }
-
-  async function respondToInvitation(accept: boolean) {
-    await performChat(async () => {
-      const pending = invitationRef.current
-      if (!pending?.incoming) return
-      await connection.request(accept ? 'CHAT_ACCEPT' : 'CHAT_REJECT', { chat_request_id: pending.id })
-    })
-  }
-
-  async function sendPrivate(text: string) {
-    const active = activeRef.current
-    if (!active || busyRef.current) return false
-    try {
-      await connection.request('PRIVATE_MESSAGE', { conversation_id: active.id, text })
-      return true
-    } catch (cause) {
-      if (!leaving.current) setError(cause instanceof Error ? cause.message : 'Chưa gửi được tin nhắn.')
-      return false
-    }
-  }
-
-  return { user, people: Object.values(people).sort((a, b) => a.username.localeCompare(b.username)),
-    notes, error, loggingIn, loggingOut, refreshing, login, logout, refresh, sendNote,
-    activeChat, invitation, messages, notice, chatBusy, requestChat, respondToInvitation,
-    history, loadHistory,
-    endChat: () => performChat(endCurrent), sendPrivate,
+  return { user, people: Object.values(people).sort((a, b) => a.username.localeCompare(b.username)), notes, messages, history,
+    error, notice, loggingIn, loggingOut, refreshing, friendBusy, incoming, outgoing, searchResult, searching,
+    login, logout, refresh, searchUser, clearSearch, requestFriend, respondToFriend, sendNote, sendPrivate, loadHistory,
     clearError: () => setError(''), clearNotice: () => setNotice('') }
 }

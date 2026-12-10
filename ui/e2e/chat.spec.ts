@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
+import { befriend } from './helpers'
 
 async function login(page: Page, username: string, password = 'Chatapp123!') {
   await page.goto('/')
@@ -21,6 +22,7 @@ test('real login, live online/offline, session notes, search and logout', async 
   const context = await browser.newContext()
   const bob = await context.newPage()
   await login(bob, 'bob')
+  await befriend(page, bob, 'bob')
   const bobRow = page.getByRole('button', { name: 'Bob Đang online' })
   await expect(bobRow).toBeVisible()
   await page.getByRole('button', { name: 'Cập nhật danh sách online', exact: true }).click()
@@ -37,8 +39,8 @@ test('real login, live online/offline, session notes, search and logout', async 
   await expect(page.locator('.message-bubble')).toHaveCount(1)
   await page.getByRole('button', { name: 'Đóng tìm kiếm ghi chú' }).click()
   await bobRow.click()
-  await expect(page.getByLabel('Nội dung tin nhắn')).toBeDisabled()
-  await expect(page.getByRole('button', { name: 'Mời trò chuyện', exact: true })).toBeVisible()
+  await expect(page.getByLabel('Nội dung tin nhắn')).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Mời trò chuyện', exact: true })).toHaveCount(0)
   await bob.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
   await expect(bob.getByRole('button', { name: 'Đăng nhập', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Bob Hiện không online' })).toBeVisible()
