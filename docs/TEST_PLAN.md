@@ -84,8 +84,9 @@ Mốc kế tiếp là M2: triển khai chat riêng dựa trên SessionRegistry v
 
 ## 5. Kiểm thử GUI bổ sung
 
-Giao diện React có 6 Node test cho bridge/framing và 5 browser test dùng
+Giao diện React có 6 Node test cho bridge/framing và 6 browser test dùng
 server C++/SQLite thật. Các luồng gồm login/online/logout, hai user, ghi chú,
-mobile, lỗi đăng nhập, phiên trùng, mất kết nối và giới hạn UTF-8/XSS.
+mobile, lỗi đăng nhập, phiên trùng, mất kết nối, giới hạn UTF-8/XSS và độ tương
+phản của tab được chọn khi hệ điều hành dùng giao diện tối/sáng.
 Hướng dẫn và phạm vi tại [UI.md](UI.md). Đây là kiểm thử GUI cho chức năng M1;
 không đánh dấu các yêu cầu chat riêng/nhóm là đã hoàn thành.

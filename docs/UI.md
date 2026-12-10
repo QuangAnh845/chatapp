@@ -110,11 +110,13 @@ Trên Ubuntu thiếu thư viện chạy Chromium, cài một lần bằng
 
 - Node test: 6 tình huống framing và bridge, gồm UTF-8, dữ liệu chia nhỏ/gộp,
   socket riêng mỗi tab, đóng tab giải phóng TCP, từ chối origin khác và frame lỗi.
-- Playwright: 5 tình huống GUI với server C++ và SQLite thật. Kiểm tra đăng nhập,
+- Playwright: 6 tình huống GUI với server C++ và SQLite thật. Kiểm tra đăng nhập,
   hai user online/offline, ghi chú, tìm kiếm, logout, lỗi mật khẩu, phiên trùng,
   mobile, emoji, mất kết nối, giới hạn byte UTF-8 và HTML hiển thị như văn bản.
+  Tab đang chọn được kiểm tra độ tương phản khi hệ điều hành dùng chế độ tối/sáng.
 - Browser test tự seed database tạm, chọn cổng TCP khả dụng và khởi động UI trên
-  5173. Phải dừng giao diện đang chạy trên 5173 trước khi chạy test.
+  5173. Nếu giao diện đang chạy trên 5173, có thể dùng cổng riêng cho kiểm thử:
+  `UI_TEST_PORT=5174 npm run test:e2e`.
 - Ảnh chụp desktop/mobile nằm trong `ui/artifacts/`, được Git bỏ qua.
 
 Các bài CTest C++ vẫn chạy riêng theo BUILD.md. Kiểm thử frontend không thay thế

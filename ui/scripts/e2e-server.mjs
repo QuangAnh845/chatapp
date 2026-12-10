@@ -37,7 +37,7 @@ try {
     cpp.once('error', reject)
   })
   bridge = createBridge({ tcpPort, serve: true })
-  bridge.server.listen(5173, '127.0.0.1')
+  bridge.server.listen(Number(process.env.UI_TEST_PORT ?? 5173), '127.0.0.1')
   await once(bridge.server, 'listening')
   console.log('UI test server ready')
 } catch (error) {

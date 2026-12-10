@@ -1,7 +1,11 @@
 @import "tailwindcss";
 
+/* The app has a light theme; OS dark mode must not recolor individual controls. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 @layer base {
   :root {
+    color-scheme: light;
     font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
     color: #24314b;
     background: #f2f5fa;

@@ -115,3 +115,38 @@ test('notes enforce UTF-8 byte limit and display HTML as text', async ({ page })
   await expect(page.locator('.message-bubble img')).toHaveCount(0)
   await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
 })
+
+test('selected filter stays readable when the operating system prefers dark mode', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await login(page, 'ivan')
+  const all = page.getByRole('radio', { name: 'Tất cả', exact: true })
+  await expect(all).toBeChecked()
+
+  async function selectedContrast() {
+    return page.locator('.list-tabs [role="radio"][aria-checked="true"]').evaluate(element => {
+      const context = document.createElement('canvas').getContext('2d')!
+      const luminance = (color: string) => {
+        context.clearRect(0, 0, 1, 1)
+        context.fillStyle = color
+        context.fillRect(0, 0, 1, 1)
+        const channels = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map(value => {
+          const normalized = value / 255
+          return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4
+        })
+        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+      }
+      const text = luminance(getComputedStyle(element).color)
+      const highlight = element.querySelector('[data-glass-highlight]')!
+      const background = luminance(getComputedStyle(highlight).backgroundColor)
+      return (Math.max(text, background) + 0.05) / (Math.min(text, background) + 0.05)
+    })
+  }
+
+  await expect.poll(selectedContrast).toBeGreaterThanOrEqual(4.5)
+  await page.getByRole('radio', { name: /^Online/ }).click()
+  await expect.poll(selectedContrast).toBeGreaterThanOrEqual(4.5)
+  await all.click()
+  await page.emulateMedia({ colorScheme: 'light' })
+  await expect.poll(selectedContrast).toBeGreaterThanOrEqual(4.5)
+  await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+})
