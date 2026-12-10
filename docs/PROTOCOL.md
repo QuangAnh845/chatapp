@@ -7,12 +7,12 @@ Tài liệu này là hợp đồng giao tiếp cho sản phẩm cuối trong
 
 - **M0, đã chạy:** kết nối, HELLO, client PING, ECHO, RESPONSE, ERROR và framing.
 - **M1, đã chạy:** LOGIN, LOGOUT, ONLINE_LIST và sự kiện online/offline.
-- **M2, chưa làm:** yêu cầu chat riêng, chấp nhận/từ chối, tin riêng, kết thúc.
+- **M2, đã chạy:** yêu cầu chat riêng, chấp nhận/từ chối, tin riêng, kết thúc.
 - **M3, chưa làm:** nhóm, lời mời, thành viên và tin nhóm.
 - **M4, chưa làm:** server PING và client PONG cho heartbeat.
 
 Thao tác đã được đặc tả nhưng chưa triển khai trả `NOT_IMPLEMENTED`.
-Tên không có trong đặc tả trả `UNKNOWN_TYPE`. Không có chuyển tin giữa hai client.
+Tên không có trong đặc tả trả `UNKNOWN_TYPE`.
 
 ## 2. Tầng truyền và đóng khung
 
@@ -139,9 +139,9 @@ Gửi ngay sau accept, trước các phản hồi khác:
   "event_id": "hello",
   "payload": {
     "server": "chatapp",
-    "stage": "presence",
+    "stage": "private_chat",
     "max_payload_bytes": 65536,
-    "implemented_operations": ["PING", "ECHO", "LOGIN", "LOGOUT", "ONLINE_LIST"]
+    "implemented_operations": ["PING", "ECHO", "LOGIN", "LOGOUT", "ONLINE_LIST", "CHAT_REQUEST", "CHAT_ACCEPT", "CHAT_REJECT", "PRIVATE_MESSAGE", "CHAT_END"]
   }
 }
 ```
@@ -254,6 +254,9 @@ Thứ tự xử lý:
 
 Khi đã hết hạn hoặc đã kết thúc, không phát lại sự kiện. Request lặp có thể nhận
 REQUEST_EXPIRED nếu bản ghi hết hạn còn được giữ ngắn hạn, hoặc NOT_FOUND nếu đã dọn.
+Implementation hiện dọn ngay khi hết hạn, nên trả NOT_FOUND. Thời hạn được kiểm
+tra bằng steady clock trong vòng lặp mạng; expires_at UTC dùng cho hiển thị.
+Server không lưu lịch sử tin nhắn và không hỗ trợ gửi khi người nhận offline.
 
 Ví dụ request gửi tin:
 
@@ -360,7 +363,7 @@ tin được xử lý sau GROUP_LEAVE không được đưa vào hàng đợi đ
 
 Ở các mốc nghiệp vụ, kiểm tra theo thứ tự: parse → envelope → tên thao tác →
 đã triển khai → xác thực → tham số → quyền/trạng thái → xử lý.
-M1 đã xác thực LOGIN; các thao tác chat của M2/M3 vẫn trả NOT_IMPLEMENTED.
+M1/M2 đã chạy; thao tác chat nhóm M3 và heartbeat M4 vẫn trả NOT_IMPLEMENTED.
 
 ## 9. Tình huống đồng thời và kết nối lại
 

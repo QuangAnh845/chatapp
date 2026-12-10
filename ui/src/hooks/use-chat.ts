@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChatConnection, friendlyError, type LoginResult, type User } from '@/lib/connection'
 
 export type Person = User & { online: boolean }
-export type Note = { id: string; text: string; time: string; status: 'sending' | 'sent' | 'failed' }
+export type Note = { id: string; text: string; time: string; status: 'sending' | 'sent' | 'failed'; mine?: boolean; system?: boolean }
+type Invitation = { id: string; peer: User; incoming: boolean; expiresAt: string }
+type ActiveChat = { id: string; peer: User }
 
 export function useChat() {
   const connection = useMemo(() => new ChatConnection(), [])
@@ -15,6 +17,32 @@ export function useChat() {
   const [refreshing, setRefreshing] = useState(false)
   const leaving = useRef(false)
   const signedIn = useRef(false)
+  const identity = useRef<User | null>(null)
+  const activeRef = useRef<ActiveChat | null>(null)
+  const invitationRef = useRef<Invitation | null>(null)
+  const conversations = useRef(new Map<string, User>())
+  const [activeChat, setActiveChat] = useState<ActiveChat | null>(null)
+  const [invitation, setInvitation] = useState<Invitation | null>(null)
+  const [messages, setMessages] = useState<Record<string, Note[]>>({})
+  const [notice, setNotice] = useState('')
+  const [chatBusy, setChatBusy] = useState(false)
+  const busyRef = useRef(false)
+
+  function clearPrivate() {
+    activeRef.current = null
+    invitationRef.current = null
+    conversations.current.clear()
+    identity.current = null
+    setActiveChat(null)
+    setInvitation(null)
+    setMessages({})
+    setNotice('')
+  }
+
+  function addSystem(peer: User, text: string, id: string) {
+    setMessages(current => ({ ...current, [peer.user_id]: [...(current[peer.user_id] ?? []),
+      { id, text, time: new Date().toISOString(), status: 'sent', system: true }] }))
+  }
 
   useEffect(() => {
     const unsubscribe = connection.subscribe(message => {
@@ -24,6 +52,61 @@ export function useChat() {
       } else if (message.type === 'USER_OFFLINE') {
         const id = String(message.payload.user_id)
         setPeople(current => current[id] ? { ...current, [id]: { ...current[id], online: false } } : current)
+      } else if (message.type === 'CHAT_REQUESTED') {
+        const peer = message.payload.from_user as User
+        const next = { id: String(message.payload.chat_request_id), peer, incoming: true,
+          expiresAt: String(message.payload.expires_at) }
+        invitationRef.current = next
+        setInvitation(next)
+        setPeople(current => ({ ...current, [peer.user_id]: { ...peer, online: true } }))
+        setNotice('')
+      } else if (message.type === 'CHAT_STARTED') {
+        const users = message.payload.users as User[]
+        const peer = users.find(person => person.user_id !== identity.current?.user_id)
+        if (!peer || !identity.current) return
+        const next = { id: String(message.payload.conversation_id), peer }
+        conversations.current.set(next.id, peer)
+        activeRef.current = next
+        invitationRef.current = null
+        setActiveChat(next)
+        setInvitation(null)
+        setNotice('')
+        setError('')
+        addSystem(peer, 'Cuộc trò chuyện đã bắt đầu.', message.event_id ?? crypto.randomUUID())
+      } else if (message.type === 'PRIVATE_MESSAGE') {
+        const peer = conversations.current.get(String(message.payload.conversation_id))
+        if (!peer) return
+        const sender = message.payload.sender as User
+        const note: Note = { id: String(message.payload.message_id), text: String(message.payload.text),
+          time: String(message.payload.sent_at), status: 'sent', mine: sender.user_id === identity.current?.user_id }
+        setMessages(current => {
+          const previous = current[peer.user_id] ?? []
+          return previous.some(item => item.id === note.id) ? current : { ...current, [peer.user_id]: [...previous, note] }
+        })
+      } else if (message.type === 'CHAT_ENDED') {
+        const id = String(message.payload.conversation_id)
+        const peer = conversations.current.get(id)
+        if (!peer) return
+        const name = peer.username.charAt(0).toUpperCase() + peer.username.slice(1)
+        const reason = String(message.payload.reason)
+        const text = reason === 'user_ended'
+          ? message.payload.ended_by === identity.current?.user_id ? 'Bạn đã kết thúc cuộc trò chuyện.' : `${name} đã kết thúc cuộc trò chuyện.`
+          : reason === 'logout' ? `${name} đã đăng xuất. Cuộc trò chuyện kết thúc.` : `${name} đã mất kết nối. Cuộc trò chuyện kết thúc.`
+        if (activeRef.current?.id === id) { activeRef.current = null; setActiveChat(null) }
+        addSystem(peer, text, message.event_id ?? crypto.randomUUID())
+        setNotice(text)
+      } else if (message.type === 'CHAT_REQUEST_CLOSED') {
+        const current = invitationRef.current
+        if (!current || current.id !== message.payload.chat_request_id) return
+        const name = current.peer.username.charAt(0).toUpperCase() + current.peer.username.slice(1)
+        const reason = String(message.payload.reason)
+        const text = reason === 'expired' ? 'Lời mời đã hết hạn. Bạn có thể mời lại.'
+          : reason === 'rejected' ? current.incoming ? 'Bạn đã từ chối lời mời.' : `${name} đã từ chối lời mời.`
+          : reason === 'cancelled' ? current.incoming ? `${name} đã hủy lời mời.` : 'Bạn đã hủy lời mời.'
+          : `${name} đã ngắt kết nối. Lời mời đã đóng.`
+        invitationRef.current = null
+        setInvitation(null)
+        setNotice(text)
       } else if (message.type === 'BRIDGE_ERROR') {
         if (!leaving.current) setError(friendlyError(String(message.payload.code)))
       } else if (message.type === 'DISCONNECTED') {
@@ -32,6 +115,7 @@ export function useChat() {
         setUser(null)
         setPeople({})
         setNotes([])
+        clearPrivate()
       }
     })
     return () => { unsubscribe(); connection.close() }
@@ -51,6 +135,8 @@ export function useChat() {
       const result = await connection.request<LoginResult>('LOGIN', { username, password })
       setPeople(Object.fromEntries(result.online_users.map(person => [person.user_id, { ...person, online: true }])))
       setNotes([])
+      clearPrivate()
+      identity.current = result.user
       signedIn.current = true
       setUser(result.user)
     } catch (cause) {
@@ -69,6 +155,7 @@ export function useChat() {
     setUser(null)
     setPeople({})
     setNotes([])
+    clearPrivate()
     setError('')
     setLoggingOut(false)
   }
@@ -99,7 +186,58 @@ export function useChat() {
     }
   }
 
+  async function performChat(work: () => Promise<void>) {
+    if (busyRef.current) return
+    busyRef.current = true
+    setChatBusy(true)
+    setError('')
+    setNotice('')
+    try { await work() }
+    catch (cause) { if (!leaving.current) setError(cause instanceof Error ? cause.message : 'Chưa thể xử lý cuộc trò chuyện.') }
+    finally { busyRef.current = false; setChatBusy(false) }
+  }
+
+  async function endCurrent() {
+    const active = activeRef.current
+    const pending = invitationRef.current
+    if (active) await connection.request('CHAT_END', { conversation_id: active.id })
+    else if (pending) await connection.request(pending.incoming ? 'CHAT_REJECT' : 'CHAT_END', { chat_request_id: pending.id })
+  }
+
+  async function requestChat(peer: User) {
+    await performChat(async () => {
+      if (activeRef.current?.peer.user_id === peer.user_id || invitationRef.current?.peer.user_id === peer.user_id) return
+      await endCurrent()
+      const result = await connection.request<{ chat_request_id: string; expires_at: string }>('CHAT_REQUEST', { target_user_id: peer.user_id })
+      const next = { id: result.chat_request_id, peer, incoming: false, expiresAt: result.expires_at }
+      invitationRef.current = next
+      setInvitation(next)
+    })
+  }
+
+  async function respondToInvitation(accept: boolean) {
+    await performChat(async () => {
+      const pending = invitationRef.current
+      if (!pending?.incoming) return
+      await connection.request(accept ? 'CHAT_ACCEPT' : 'CHAT_REJECT', { chat_request_id: pending.id })
+    })
+  }
+
+  async function sendPrivate(text: string) {
+    const active = activeRef.current
+    if (!active || busyRef.current) return false
+    try {
+      await connection.request('PRIVATE_MESSAGE', { conversation_id: active.id, text })
+      return true
+    } catch (cause) {
+      if (!leaving.current) setError(cause instanceof Error ? cause.message : 'Chưa gửi được tin nhắn.')
+      return false
+    }
+  }
+
   return { user, people: Object.values(people).sort((a, b) => a.username.localeCompare(b.username)),
     notes, error, loggingIn, loggingOut, refreshing, login, logout, refresh, sendNote,
-    clearError: () => setError('') }
+    activeChat, invitation, messages, notice, chatBusy, requestChat, respondToInvitation,
+    endChat: () => performChat(endCurrent), sendPrivate,
+    clearError: () => setError(''), clearNotice: () => setNotice('') }
 }

@@ -15,13 +15,23 @@ Chức năng hiện hoạt động:
 - Ghi chú cá nhân: gửi ECHO tới server, hiển thị kết quả, trạng thái đang gửi/lỗi,
   tìm nội dung, emoji, Enter gửi và Shift+Enter xuống dòng.
 - Đăng xuất, xử lý mất kết nối và xoá ghi chú khỏi bộ nhớ khi phiên kết thúc.
+- Mời chat riêng, chấp nhận/từ chối, hủy và nhận thông báo lời mời hết hạn sau 60 giây.
+- Tin nhắn hai chiều, emoji, tìm tin, xuống dòng, kết thúc và chuyển sang người khác.
+- Thông báo khi bên kia kết thúc, logout hoặc ngắt kết nối; bản nháp riêng từng người.
 
 Ghi chú là nội dung trong bộ nhớ của cửa sổ hiện tại, không phải lịch sử được
 lưu trong SQLite. Reload, đóng trang, mất kết nối hoặc logout sẽ làm mất ghi chú.
 Không có tài khoản đăng nhập hoặc dữ liệu tin nhắn giả trong giao diện.
 
-Chat riêng và nhóm chưa có trong server. Giao diện cho chọn người dùng/xem
-thông tin nhưng vô hiệu hoá gửi tin cho họ và hiển thị trạng thái chưa hỗ trợ.
+Chat riêng được xử lý bởi server C++. Chọn user online rồi **Mời trò chuyện**;
+người nhận bấm **Chấp nhận** để mở ô soạn tin. Một user chỉ có một chat hoặc
+lời mời chờ. Chọn người khác rồi **Chuyển cuộc trò chuyện** sẽ kết thúc chat cũ
+trước khi gửi lời mời mới. Nút dấu X trên header **Kết thúc trò chuyện** giữ tài khoản online.
+
+Lịch sử tin nhắn giữ trong bộ nhớ cửa sổ trong phiên đăng nhập, kể cả sau khi kết
+thúc một chat. Reload, logout hoặc mất kết nối sẽ xoá lịch sử; server không lưu
+hay phát lại tin. Dấu tick chỉ xác nhận server đã nhận, không xác nhận đã đọc.
+Chat nhóm chưa được triển khai.
 
 ## 2. Kiến trúc
 
@@ -37,7 +47,7 @@ Trình duyệt không mở raw TCP socket như client C++. Mỗi kết nối Web
 một TCP socket riêng ở bridge, do đó server vẫn quản lý một phiên/tài khoản và
 các client GUI/terminal có thể dùng chung server.
 
-Bridge chỉ chuyển đổi cách đóng khung. Xác thực, danh sách online và quyền phiên
+Bridge chỉ chuyển đổi cách đóng khung. Xác thực, danh sách online, chat riêng và quyền phiên
 được xử lý bởi server C++; frontend và bridge không truy cập trực tiếp SQLite.
 Bridge giới hạn 64 kết nối, 64 KiB/message và 1 MiB dữ liệu chờ gửi mỗi chiều.
 Đóng tab hoặc WebSocket sẽ đóng TCP socket tương ứng.
@@ -67,7 +77,7 @@ npm start
 
 Mở **http://localhost:5173** trong trình duyệt Windows hoặc Linux. Đăng nhập
 `alice`, mật khẩu demo `Chatapp123!`. Mở cửa sổ khác bằng `bob` để thấy cập nhật
-online/offline. Một tài khoản chỉ đăng nhập một nơi, kể cả khi dùng đồng thời GUI
+online/offline và thử mời/nhắn tin hai chiều. Một tài khoản chỉ đăng nhập một nơi, kể cả khi dùng đồng thời GUI
 và client terminal.
 
 Mặc định bridge lắng nghe `127.0.0.1:5173`, kết nối server `127.0.0.1:5555`.
@@ -110,17 +120,19 @@ Trên Ubuntu thiếu thư viện chạy Chromium, cài một lần bằng
 
 - Node test: 6 tình huống framing và bridge, gồm UTF-8, dữ liệu chia nhỏ/gộp,
   socket riêng mỗi tab, đóng tab giải phóng TCP, từ chối origin khác và frame lỗi.
-- Playwright: 6 tình huống GUI với server C++ và SQLite thật. Kiểm tra đăng nhập,
+- Playwright: 9 tình huống GUI với server C++ và SQLite thật. Kiểm tra đăng nhập,
   hai user online/offline, ghi chú, tìm kiếm, logout, lỗi mật khẩu, phiên trùng,
   mobile, emoji, mất kết nối, giới hạn byte UTF-8 và HTML hiển thị như văn bản.
   Tab đang chọn được kiểm tra độ tương phản khi hệ điều hành dùng chế độ tối/sáng.
+  Ba tình huống chat riêng kiểm tra ba browser, BUSY, không lộ tin cho người ngoài,
+  chuyển chat, bản nháp riêng, đóng tab, từ chối/hủy/kết thúc và nhận lời mời trên mobile.
 - Browser test tự seed database tạm, chọn cổng TCP khả dụng và khởi động UI trên
   5173. Nếu giao diện đang chạy trên 5173, có thể dùng cổng riêng cho kiểm thử:
   `UI_TEST_PORT=5174 npm run test:e2e`.
 - Ảnh chụp desktop/mobile nằm trong `ui/artifacts/`, được Git bỏ qua.
 
-Các bài CTest C++ vẫn chạy riêng theo BUILD.md. Kiểm thử frontend không thay thế
-nghiệm thu chat riêng, nhóm, heartbeat hoặc demo hai máy.
+Các bài CTest C++ vẫn chạy riêng theo BUILD.md, gồm nghiệp vụ và TCP/CLI chat riêng.
+Kiểm thử này chưa nghiệm thu nhóm, heartbeat hoặc demo hai máy.
 
 ## 6. Thành phần
 
@@ -128,7 +140,7 @@ nghiệm thu chat riêng, nhóm, heartbeat hoặc demo hai máy.
 ui/src/App.tsx                Màn hình đăng nhập và workspace
 ui/src/components/glass-icon-button.tsx Nút biểu tượng dùng chung: kính, hover/nhấn, active/disabled
 ui/src/index.css              Bố cục và phong cách giao diện
-ui/src/hooks/use-chat.ts      Trạng thái user, online và ghi chú
+ui/src/hooks/use-chat.ts      Trạng thái user, online, ghi chú, lời mời và chat riêng
 ui/src/lib/connection.ts      WebSocket, request_id và timeout
 ui/src/components/liquid-glass/ Thành phần gốc được cài từ Liquid Glass UI
 ui/bridge/                    HTTP static server, WebSocket–TCP, framing

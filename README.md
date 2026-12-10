@@ -6,9 +6,9 @@ và giao diện React mở trong trình duyệt.
 
 ## Trạng thái hiện tại
 
-Project đã hoàn thành **M0: bộ khung TCP** và **M1: đăng nhập, quản lý phiên,
-danh sách online**. Client đăng nhập bằng tài khoản SQLite, nhận danh sách user
-online và các sự kiện khi người khác đăng nhập/đăng xuất hoặc ngắt kết nối.
+Project đã hoàn thành **M0: bộ khung TCP**, **M1: đăng nhập, quản lý phiên,
+danh sách online** và **M2: chat riêng**. Client terminal và GUI dùng chung
+server C++, tài khoản SQLite và giao thức chat.
 
 Đã triển khai:
 
@@ -26,15 +26,16 @@ online và các sự kiện khi người khác đăng nhập/đăng xuất hoặ
 - `/online`, snapshot sau login và sự kiện `USER_ONLINE`/`USER_OFFLINE`.
 - Giao diện sáng tham khảo Messenger/Zalo, nút Liquid Glass, hỗ trợ màn hình nhỏ.
 - GUI đăng nhập/online/logout qua server C++ thật; ghi chú cá nhân trong phiên.
+- Chat riêng: mời, chấp nhận/từ chối, hủy lời mời và tự hết hạn sau 60 giây.
+- Gửi/nhận tin UTF-8, kết thúc, chuyển người chat, thông báo logout/ngắt kết nối.
 
 Chức năng sẽ triển khai tiếp:
 
-- Chat riêng, kết thúc cuộc trò chuyện và chuyển người chat.
 - Tạo nhóm, mời, tham gia, rời nhóm và gửi tin nhóm.
 - Heartbeat để phát hiện mất mạng, demo LAN và kiểm thử tải đầy đủ.
 
-**ECHO hiện chỉ trả dữ liệu về chính client gửi. Chat riêng, chat nhóm và
-heartbeat chưa được triển khai.**
+**Tin nhắn chat riêng chỉ giữ trong bộ nhớ phiên trình duyệt, không lưu SQLite.
+Chat nhóm và heartbeat chưa được triển khai.** ECHO vẫn chỉ trả về chính người gửi.
 
 ## Công nghệ
 
@@ -102,8 +103,10 @@ npm start
 ```
 
 Yêu cầu Node.js >= 22.12. Mở **http://localhost:5173**, đăng nhập `alice` với
-mật khẩu demo `Chatapp123!`. Mở thêm cửa sổ bằng `bob` để thấy online/offline.
-Ghi chú chỉ giữ trong phiên hiện tại; chat riêng và nhóm được đánh dấu chưa hỗ trợ.
+mật khẩu demo `Chatapp123!`. Mở thêm cửa sổ bằng `bob`, chọn Bob ở Alice rồi
+bấm **Mời trò chuyện**. Bob bấm **Chấp nhận** để hai bên gửi tin.
+Nút **Kết thúc trò chuyện** dừng chat; chọn người khác rồi bấm **Chuyển cuộc trò chuyện**
+để kết thúc chat hiện tại và gửi lời mời mới. Mỗi user có một chat hoặc lời mời chờ.
 Xem [hướng dẫn giao diện](docs/UI.md) để chạy dev, đổi cổng và kiểm thử trình duyệt.
 
 ## Chạy client terminal
@@ -138,6 +141,11 @@ RESPONSE của LOGIN. Mật khẩu không hiển thị khi gõ. Sau đó dùng:
 
 - `/login <username>`: nhập mật khẩu riêng và đăng nhập.
 - `/online`: xem các user khác đang online, sắp theo username.
+- `/chat <username>`: mời user online trò chuyện.
+- `/accept [chat_request_id]`, `/reject [chat_request_id]`: phản hồi lời mời nhận được.
+- `/msg <text>`: gửi tin vào cuộc chat đang hoạt động.
+- `/end`: kết thúc chat hoặc hủy/từ chối lời mời hiện tại; tài khoản vẫn online.
+- `/switch <username>`: đợi kết thúc chat/lời mời hiện tại rồi mới mời người khác.
 - `/logout`: đăng xuất và đóng client sau khi nhận phản hồi.
 - `/ping`: server phản hồi `pong: true`.
 - `/echo <text>`: server trả lại nội dung đã gửi.
@@ -148,8 +156,8 @@ Mở thêm client và đăng nhập bằng `bob` để thấy cập nhật onlin
 đăng nhập ở nơi khác bị từ chối với `ALREADY_ONLINE`. Client hiện in JSON để dễ
 quan sát giao thức; các sự kiện online/offline tự xuất hiện khi có thay đổi.
 
-Client còn có `/raw <JSON request>` để kiểm tra giao thức. Các thao tác chat chưa
-triển khai hiện trả `NOT_IMPLEMENTED`. Khi đang chờ nhập mật khẩu, mọi dòng nhập
+Client còn có `/raw <JSON request>` để kiểm tra giao thức. Chat nhóm và heartbeat
+vẫn trả `NOT_IMPLEMENTED`. Khi đang chờ nhập mật khẩu, mọi dòng nhập
 được coi là mật khẩu; dùng Ctrl+C để hủy và thoát, terminal sẽ khôi phục echo.
 
 Địa chỉ và cổng mặc định là `127.0.0.1:5555`. Dùng Ctrl+C để dừng server;
@@ -163,7 +171,7 @@ Sau khi build:
 ctest --test-dir build --output-on-failure
 ```
 
-Bảy bộ kiểm thử gồm:
+Chín bộ kiểm thử gồm:
 
 - `sessions`: vòng đời phiên, từ chối trùng tài khoản, bỏ qua kết quả của phiên cũ.
 - `auth_worker`: giới hạn 32 công việc, pipe thông báo và lỗi khởi động database.
@@ -175,6 +183,9 @@ Bảy bộ kiểm thử gồm:
   khoản thiếu, rollback khi lỗi và kiểm tra tính toàn vẹn dữ liệu.
 - `authentication`: 11 tình huống đăng nhập/online/logout thực tế và kiểm tra nhập
   ẩn mật khẩu bằng pseudo-terminal, kể cả khi Ctrl+C hoặc server ngắt.
+- `private_chat`: quyền tham gia, giữ chỗ, hết hạn đúng 60 giây và giải phóng khi ngắt.
+- `private_chat_integration`: 8 tình huống TCP/CLI, gồm chat hai chiều, cách ly
+  người ngoài, lời mời đua nhau, chuyển chat, lỗi đầu vào, logout và reset socket.
 
 Script tích hợp tự khởi động server trên cổng khả dụng và dọn tiến trình sau khi
 chạy; không cần mở server thủ công hoặc cài gói Python bên ngoài.
@@ -199,5 +210,5 @@ chatapp/
 - [Đặc tả giao thức](docs/PROTOCOL.md): framing, request, response, event và mã lỗi.
 - [Hướng dẫn build và chạy](docs/BUILD.md): tham số, giới hạn I/O và cách kiểm thử.
 - [Tài khoản mẫu](docs/ACCOUNTS.md): công cụ seed, dữ liệu SQLite và password hash.
-- [Kế hoạch kiểm thử](docs/TEST_PLAN.md): bằng chứng nghiệm thu M1 và phần chưa thực hiện.
+- [Kế hoạch kiểm thử](docs/TEST_PLAN.md): bằng chứng nghiệm thu M1/M2 và phần chưa thực hiện.
 - [Giao diện](docs/UI.md): cách chạy, tính năng hiện có và kiểm thử GUI.

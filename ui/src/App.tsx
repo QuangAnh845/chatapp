@@ -78,11 +78,12 @@ function Login({ chat }: { chat: Chat }) {
   </div>
 }
 
-function Message({ note }: { note: Note }) {
-  return <article className={`message-row ${note.status === 'failed' ? 'failed' : ''}`}>
+function Message({ note, privateChat = false }: { note: Note; privateChat?: boolean }) {
+  if (note.system) return <p className="message-system">{note.text}</p>
+  return <article className={`message-row ${note.mine === false ? 'received' : ''} ${note.status === 'failed' ? 'failed' : ''}`}>
     <div className="message-bubble">{note.text}</div>
     <div className="message-meta"><time dateTime={note.time}>{clock(note.time)}</time>
-      {note.status === 'sending' ? <span>Đang gửi…</span> : note.status === 'failed' ? <span>Chưa gửi được</span> : <CheckCheck aria-label="Đã nhận lại ghi chú" />}
+      {note.mine === false ? null : note.status === 'sending' ? <span>Đang gửi…</span> : note.status === 'failed' ? <span>Chưa gửi được</span> : privateChat ? <Check aria-label="Máy chủ đã nhận tin nhắn" /> : <CheckCheck aria-label="Đã nhận lại ghi chú" />}
     </div>
   </article>
 }
@@ -91,7 +92,9 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
   const [selected, setSelected] = useState('self')
   const [view, setView] = useState<View>('all')
   const [query, setQuery] = useState('')
-  const [draft, setDraft] = useState('')
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const [sending, setSending] = useState(false)
+  const sendingRef = useRef(false)
   const [details, setDetails] = useState(() => window.innerWidth >= 1280)
   const [mobileConversation, setMobileConversation] = useState(false)
   const [emojiOpen, setEmojiOpen] = useState(false)
@@ -103,15 +106,31 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
   const messagesEnd = useRef<HTMLDivElement>(null)
   const aboutDialog = useRef<HTMLDialogElement>(null)
   const self = selected === 'self'
+  const draft = drafts[selected] ?? ''
+  const setDraft = (value: string) => setDrafts(current => ({ ...current, [selected]: value }))
   const person = chat.people.find(item => item.user_id === selected)
   const title = self ? 'Ghi chú của tôi' : displayName(person?.username ?? 'Người dùng')
   const onlineCount = chat.people.filter(item => item.online).length
   const people = chat.people.filter(person => person.username.toLowerCase().includes(query.toLowerCase()) && (view !== 'online' || person.online))
-  const notes = chat.notes.filter(note => note.text.toLowerCase().includes(messageQuery.toLowerCase()))
+  const currentMessages = self ? chat.notes : chat.messages[selected] ?? []
+  const notes = currentMessages.filter(note => note.text.toLowerCase().includes(messageQuery.toLowerCase()))
+  const activeHere = !self && chat.activeChat?.peer.user_id === selected
+  const pendingHere = !self && chat.invitation?.peer.user_id === selected
+  const canWrite = self || activeHere
+  const switching = Boolean(chat.activeChat || chat.invitation)
   const byteCount = new TextEncoder().encode(draft).length
 
-  useEffect(() => { messagesEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [chat.notes.length, selected])
+  useEffect(() => { messagesEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [currentMessages.length, selected])
   useEffect(() => { if (about) aboutDialog.current?.showModal(); else aboutDialog.current?.close() }, [about])
+  useEffect(() => {
+    if (chat.activeChat) {
+      setSelected(chat.activeChat.peer.user_id)
+      setMobileConversation(true)
+      setSearchMessages(false)
+      setMessageQuery('')
+      setEmojiOpen(false)
+    }
+  }, [chat.activeChat?.id])
 
   function select(id: string) {
     setSelected(id)
@@ -121,15 +140,30 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
     setEmojiOpen(false)
   }
   async function send() {
-    if (!self || !draft.trim() || byteCount > 4096) return
+    if (!canWrite || !draft.trim() || byteCount > 4096 || sendingRef.current || chat.chatBusy) return
     const text = draft.trim()
+    sendingRef.current = true
+    setSending(true)
     setDraft('')
     setEmojiOpen(false)
-    await chat.sendNote(text)
-    draftInput.current?.focus()
+    try {
+      if (self) await chat.sendNote(text)
+      else if (!await chat.sendPrivate(text)) setDraft(text)
+    } finally {
+      sendingRef.current = false
+      setSending(false)
+      draftInput.current?.focus()
+    }
   }
   return <div className="workspace-page">
     <div className={`app-shell ${mobileConversation ? 'show-conversation' : ''} ${details ? '' : 'hide-details'}`}>
+      {chat.invitation && <section className="chat-invitation" aria-label="Lời mời trò chuyện">
+        <div className="invitation-summary"><Avatar name={chat.invitation.peer.username} online /><div><strong>{chat.invitation.incoming ? `${displayName(chat.invitation.peer.username)} muốn trò chuyện với bạn` : `Đang chờ ${displayName(chat.invitation.peer.username)} phản hồi`}</strong><p>Lời mời tự hết hạn sau 60 giây.</p></div></div>
+        <div className="invitation-actions">{chat.invitation.incoming ? <>
+          <GlassButton size="sm" material="tinted" className="bg-slate-100 text-slate-500" disabled={chat.chatBusy} onClick={() => void chat.respondToInvitation(false)}>Từ chối</GlassButton>
+          <GlassButton size="sm" material="tinted" className="bg-blue-600 text-white" disabled={chat.chatBusy} onClick={() => { select(chat.invitation!.peer.user_id); void chat.respondToInvitation(true) }}>Chấp nhận</GlassButton>
+        </> : <GlassButton size="sm" material="tinted" className="bg-slate-100 text-slate-500" disabled={chat.chatBusy} onClick={() => void chat.endChat()}>Hủy lời mời</GlassButton>}</div>
+      </section>}
       <nav className="navigation-rail" aria-label="Điều hướng chính">
         <Brand compact />
         <div className="rail-links">
@@ -156,7 +190,7 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
             </button>}
             {people.map(person => <button key={person.user_id} className={`conversation-item ${selected === person.user_id ? 'selected' : ''}`} onClick={() => select(person.user_id)} aria-pressed={selected === person.user_id}>
               <Avatar name={person.username} online={person.online} />
-              <span className="conversation-copy"><span className="conversation-name">{displayName(person.username)}</span><span className="conversation-preview">{person.online ? 'Đang online · Sẵn sàng kết nối' : 'Hiện không online'}</span></span>
+              <span className="conversation-copy"><span className="conversation-name">{displayName(person.username)}{chat.activeChat?.peer.user_id === person.user_id && <span className="active-chat-dot" />}</span><span className="conversation-preview">{person.online ? 'Đang online · Sẵn sàng kết nối' : 'Hiện không online'}</span></span>
             </button>)}
             {people.length === 0 && <div className="list-empty subtle"><span className="empty-dot-grid">{query ? <Search /> : <UsersRound />}</span><p>{query ? 'Chưa tìm thấy người dùng này.' : 'Khi có bạn bè online, họ sẽ xuất hiện ở đây.'}</p></div>}
           </>}
@@ -168,38 +202,40 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
         <header className="conversation-header">
           <GlassIconButton className="mobile-back" label="Quay lại danh sách" onClick={() => setMobileConversation(false)} icon={<ArrowLeft />} />
           <Avatar name={self ? chat.user.username : person?.username ?? '?'} size="header-avatar" self={self} online={!self && person?.online} />
-          <div className="header-name"><h2>{title}{self && <span className="self-badge"><LockKeyhole /> Chỉ mình tôi</span>}</h2><p>{self ? 'Giữ lại những điều bạn không muốn quên' : person?.online ? 'Đang online' : 'Hiện không online'}</p></div>
+          <div className="header-name"><h2>{title}{self && <span className="self-badge"><LockKeyhole /> Chỉ mình tôi</span>}</h2><p>{self ? 'Giữ lại những điều bạn không muốn quên' : activeHere ? 'Đang trò chuyện' : person?.online ? 'Đang online' : 'Hiện không online'}</p></div>
           <div className="header-actions">
-            <GlassIconButton label="Tìm trong ghi chú" disabled={!self} active={searchMessages} onClick={() => setSearchMessages(!searchMessages)} icon={<Search />} />
+            <GlassIconButton label={self ? 'Tìm trong ghi chú' : 'Tìm trong cuộc trò chuyện'} disabled={currentMessages.length === 0} active={searchMessages} onClick={() => setSearchMessages(!searchMessages)} icon={<Search />} />
+            {activeHere && <GlassIconButton tone="danger" label="Kết thúc trò chuyện" disabled={chat.chatBusy} onClick={() => void chat.endChat()} icon={<X />} />}
             <GlassIconButton label="Thông tin cuộc trò chuyện" active={details} onClick={() => setDetails(!details)} icon={<Info />} />
           </div>
         </header>
-        {searchMessages && <div className="message-search"><Search /><input aria-label="Nội dung cần tìm" placeholder="Tìm trong ghi chú của bạn…" value={messageQuery} onChange={event => setMessageQuery(event.target.value)} autoFocus /><GlassIconButton size="sm" label="Đóng tìm kiếm ghi chú" onClick={() => { setSearchMessages(false); setMessageQuery('') }} icon={<X />} /></div>}
+        {searchMessages && <div className="message-search"><Search /><input aria-label="Nội dung cần tìm" placeholder={self ? 'Tìm trong ghi chú của bạn…' : 'Tìm trong cuộc trò chuyện…'} value={messageQuery} onChange={event => setMessageQuery(event.target.value)} autoFocus /><GlassIconButton size="sm" label={self ? 'Đóng tìm kiếm ghi chú' : 'Đóng tìm kiếm cuộc trò chuyện'} onClick={() => { setSearchMessages(false); setMessageQuery('') }} icon={<X />} /></div>}
         {chat.error && <div className="workspace-error" role="alert"><Info /><span>{chat.error}</span><GlassIconButton size="sm" label="Đóng thông báo" onClick={chat.clearError} icon={<X />} /></div>}
+        {chat.notice && <div className="chat-notice" role="status"><Info /><span>{chat.notice}</span><GlassIconButton size="sm" label="Đóng trạng thái trò chuyện" onClick={chat.clearNotice} icon={<X />} /></div>}
         <section className="message-history" aria-label="Tin nhắn" aria-live="polite">
-          {self && chat.notes.length > 0 ? <>
+          {currentMessages.length > 0 ? <>
             <div className="date-divider"><span />Hôm nay<span /></div>
-            <div className="notes-intro"><LockKeyhole />Chỉ bạn nhìn thấy các ghi chú này.</div>
-            <div className="message-stack">{notes.map(note => <Message key={note.id} note={note} />)}{notes.length === 0 && <p className="no-matches">Không có ghi chú phù hợp.</p>}</div>
+            <div className="notes-intro"><LockKeyhole />{self ? 'Chỉ bạn nhìn thấy các ghi chú này.' : 'Nội dung chỉ giữ trong phiên đăng nhập hiện tại.'}</div>
+            <div className="message-stack">{notes.map(note => <Message key={note.id} note={note} privateChat={!self} />)}{notes.length === 0 && <p className="no-matches">Không có nội dung phù hợp.</p>}</div>
           </> : <div className="conversation-welcome">
             <div className="welcome-illustration"><span className="welcome-orbit" /><span className="welcome-note"><NotebookPen /></span><span className="welcome-mini-icon"><Sparkles /></span><span className="welcome-tiny-star">✦</span></div>
             <span className="welcome-kicker">{self ? 'MỘT GÓC NHỎ CỦA RIÊNG BẠN' : 'MỘT KẾT NỐI MỚI'}</span>
             <h2>{self ? 'Ý tưởng hay, đừng để trôi.' : `Gửi một lời chào tới ${title}.`}</h2>
-            <p>{self ? <>Một dòng ghi chú, một việc cần làm, hay một ý tưởng bất chợt.<br />Bắt đầu bằng điều bạn đang nghĩ.</> : <>Bạn đã tìm thấy {title} trong danh sách người dùng.<br />Chat riêng sẽ có trong phiên bản tiếp theo.</>}</p>
+            <p>{self ? <>Một dòng ghi chú, một việc cần làm, hay một ý tưởng bất chợt.<br />Bắt đầu bằng điều bạn đang nghĩ.</> : <>Bắt đầu bằng một lời mời trò chuyện.<br />Bạn có thể gửi tin khi {title} chấp nhận.</>}</p>
             {self && <div className="note-suggestions"><GlassButton size="sm" material="tinted" className="bg-slate-100 text-slate-500" iconPosition="start" icon={<Check />} onClick={() => { setDraft('Việc cần làm hôm nay: '); draftInput.current?.focus() }}>Việc cần làm</GlassButton><GlassButton size="sm" material="tinted" className="bg-slate-100 text-slate-500" iconPosition="start" icon={<Sparkles />} onClick={() => { setDraft('Một ý tưởng nhỏ: '); draftInput.current?.focus() }}>Ý tưởng bất chợt</GlassButton></div>}
           </div>}
           <div ref={messagesEnd} />
         </section>
         <div className="composer-area">
-          {!self && <div className="feature-notice"><Info />Chưa hỗ trợ gửi tin cho người khác ở phiên bản này.</div>}
-          <form className={`composer ${!self ? 'unavailable' : ''}`} onSubmit={event => { event.preventDefault(); void send() }}>
+          {!self && !activeHere && <div className="private-chat-actions"><span>{pendingHere ? 'Đang chờ phản hồi lời mời.' : switching ? 'Cuộc trò chuyện hiện tại sẽ kết thúc khi bạn chuyển.' : person?.online ? 'Gửi lời mời để bắt đầu trò chuyện.' : 'Người dùng hiện không online.'}</span>{!pendingHere && <GlassButton size="sm" material="tinted" className="bg-blue-600 text-white" disabled={!person?.online || chat.chatBusy} onClick={() => { if (person) void chat.requestChat(person) }}>{switching ? 'Chuyển cuộc trò chuyện' : 'Mời trò chuyện'}</GlassButton>}</div>}
+          <form className={`composer ${!canWrite ? 'unavailable' : ''}`} onSubmit={event => { event.preventDefault(); void send() }}>
             <GlassIconButton disabled title="Chưa hỗ trợ đính kèm" label="Đính kèm tệp — chưa hỗ trợ" icon={<Paperclip />} />
-            <textarea ref={draftInput} aria-label="Nội dung ghi chú" placeholder={self ? 'Viết một điều gì đó cho chính bạn…' : 'Chat riêng sẽ sớm có mặt…'} rows={1} value={self ? draft : ''} disabled={!self} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
-            <GlassIconButton label="Chọn biểu tượng cảm xúc" aria-expanded={emojiOpen} active={emojiOpen} disabled={!self} onClick={() => setEmojiOpen(!emojiOpen)} icon={<Smile />} />
-            <GlassButton type="submit" material="tinted" className="w-10 bg-blue-600 !px-0 text-white" aria-label="Gửi ghi chú" disabled={!self || !draft.trim() || byteCount > 4096}><Send /></GlassButton>
+            <textarea ref={draftInput} aria-label={self ? 'Nội dung ghi chú' : 'Nội dung tin nhắn'} placeholder={self ? 'Viết một điều gì đó cho chính bạn…' : activeHere ? `Nhắn cho ${title}…` : 'Chờ cuộc trò chuyện bắt đầu…'} rows={1} value={draft} disabled={!canWrite || chat.chatBusy} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }} />
+            <GlassIconButton label="Chọn biểu tượng cảm xúc" aria-expanded={emojiOpen} active={emojiOpen} disabled={!canWrite || chat.chatBusy} onClick={() => setEmojiOpen(!emojiOpen)} icon={<Smile />} />
+            <GlassButton type="submit" material="tinted" className="w-10 bg-blue-600 !px-0 text-white" aria-label={self ? 'Gửi ghi chú' : 'Gửi tin nhắn'} disabled={!canWrite || !draft.trim() || byteCount > 4096 || sending || chat.chatBusy}><Send /></GlassButton>
           </form>
           {emojiOpen && <div className="emoji-picker" aria-label="Biểu tượng cảm xúc">{['👋', '😊', '💙', '✨', '👍', '🎉', '💡', '✅'].map(emoji => <GlassIconButton key={emoji} size="sm" label={`Chèn ${emoji}`} onClick={() => { setDraft(draft + emoji); setEmojiOpen(false); draftInput.current?.focus() }} icon={<span className="text-lg">{emoji}</span>} />)}</div>}
-          <div className={`composer-caption ${byteCount > 4096 ? 'over-limit' : ''}`}><span>{byteCount > 4096 ? 'Ghi chú vượt giới hạn 4096 byte.' : self ? 'Ghi chú chỉ được giữ trong phiên hiện tại.' : 'Bạn vẫn có thể sử dụng Ghi chú của tôi.'}</span><span>Enter để gửi <span className="caption-dot">·</span> Shift + Enter để xuống dòng</span></div>
+          <div className={`composer-caption ${byteCount > 4096 ? 'over-limit' : ''}`}><span>{byteCount > 4096 ? self ? 'Ghi chú vượt giới hạn 4096 byte.' : 'Tin nhắn vượt giới hạn 4096 byte.' : self ? 'Ghi chú chỉ được giữ trong phiên hiện tại.' : 'Tin nhắn chỉ được giữ trong phiên hiện tại.'}</span><span>Enter để gửi <span className="caption-dot">·</span> Shift + Enter để xuống dòng</span></div>
         </div>
       </main>
 
@@ -209,13 +245,13 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
         <div className="detail-divider" />
         <h3 className="detail-section-title">THÔNG TIN</h3>
         <div className="detail-info-row"><span className="detail-info-icon"><NotebookPen /></span><div><strong>{self ? 'Dành riêng cho bạn' : 'Kết nối trực tiếp'}</strong><p>{self ? 'Ghi lại những điều quan trọng' : 'Cập nhật trạng thái theo thời gian thực'}</p></div></div>
-        <div className="detail-info-row"><span className="detail-info-icon"><LockKeyhole /></span><div><strong>{self ? 'Chỉ trong phiên hiện tại' : 'Chat riêng sắp có mặt'}</strong><p>{self ? 'Ghi chú sẽ xoá khi đăng xuất' : 'Bạn có thể quay lại sau'}</p></div></div>
-        <div className="detail-tip"><Sparkles /><strong>{self ? 'Một ý tưởng nhỏ mỗi ngày' : 'Mọi kết nối đều có ý nghĩa'}</strong><p>{self ? 'Đôi khi, chỉ cần viết ra là mọi thứ đã rõ ràng hơn một chút.' : 'Trong lúc chờ, thử viết một điều gì đó trong Ghi chú của tôi nhé.'}</p></div>
+        <div className="detail-info-row"><span className="detail-info-icon"><LockKeyhole /></span><div><strong>Chỉ trong phiên hiện tại</strong><p>{self ? 'Ghi chú sẽ xoá khi đăng xuất' : 'Nội dung sẽ xoá khi đăng xuất'}</p></div></div>
+        <div className="detail-tip"><Sparkles /><strong>{self ? 'Một ý tưởng nhỏ mỗi ngày' : 'Mọi kết nối đều có ý nghĩa'}</strong><p>{self ? 'Đôi khi, chỉ cần viết ra là mọi thứ đã rõ ràng hơn một chút.' : 'Mỗi người tham gia một cuộc chat riêng. Bạn có thể kết thúc và chuyển sang người khác.'}</p></div>
         <div className="detail-bottom"><span className="detail-bottom-title">ĐANG ĐĂNG NHẬP</span><div><Avatar name={chat.user.username} size="small" online /><span><strong>{displayName(chat.user.username)}</strong><small>Tài khoản của bạn</small></span><GlassIconButton size="sm" tone="danger" label="Đăng xuất" disabled={chat.loggingOut} onClick={() => void chat.logout()} icon={<LogOut />} /></div></div>
       </aside>}
     </div>
     <footer className="workspace-footer"><Brand /><span>Mỗi lời chào, một kết nối.</span><span className="footer-connection"><span className="status-dot" /> Bạn đang online</span></footer>
-    <dialog ref={aboutDialog} className="about-dialog" onCancel={() => setAbout(false)} onClick={event => { if (event.target === event.currentTarget) setAbout(false) }} aria-labelledby="about-title"><GlassIconButton size="sm" className="about-close" label="Đóng thông tin ứng dụng" onClick={() => setAbout(false)} icon={<X />} /><Brand /><h2 id="about-title">Một không gian nhỏ để kết nối.</h2><p>Đăng nhập, xem bạn bè đang online và giữ lại ý tưởng trong ghi chú cá nhân.</p><p>Chat riêng và nhóm sẽ được bổ sung trong các phiên bản tiếp theo.</p><div className="account-dialog-row"><Avatar name={chat.user.username} size="small" online /><span>@{chat.user.username}</span><GlassButton size="sm" material="tinted" className="bg-rose-50 text-rose-600" icon={<LogOut />} disabled={chat.loggingOut} onClick={() => void chat.logout()}>Đăng xuất</GlassButton></div><GlassButton material="tinted" className="mt-5 bg-blue-600 text-white" onClick={() => setAbout(false)}>Đã hiểu</GlassButton></dialog>
+    <dialog ref={aboutDialog} className="about-dialog" onCancel={() => setAbout(false)} onClick={event => { if (event.target === event.currentTarget) setAbout(false) }} aria-labelledby="about-title"><GlassIconButton size="sm" className="about-close" label="Đóng thông tin ứng dụng" onClick={() => setAbout(false)} icon={<X />} /><Brand /><h2 id="about-title">Một không gian nhỏ để kết nối.</h2><p>Trò chuyện riêng, xem bạn bè đang online và giữ lại ý tưởng trong ghi chú cá nhân.</p><p>Chat nhóm sẽ được bổ sung trong phiên bản tiếp theo.</p><div className="account-dialog-row"><Avatar name={chat.user.username} size="small" online /><span>@{chat.user.username}</span><GlassButton size="sm" material="tinted" className="bg-rose-50 text-rose-600" icon={<LogOut />} disabled={chat.loggingOut} onClick={() => void chat.logout()}>Đăng xuất</GlassButton></div><GlassButton material="tinted" className="mt-5 bg-blue-600 text-white" onClick={() => setAbout(false)}>Đã hiểu</GlassButton></dialog>
   </div>
 }
 

@@ -16,15 +16,15 @@ theo yêu cầu giao diện; GUI dùng chung cơ chế xác thực và online c�
 |---|---|---|
 | M0 | Yêu cầu, đặc tả giao thức, bộ khung TCP có framing, PING/ECHO và kiểm thử | Có trong bộ mã hiện tại |
 | M1 | SQLite, tài khoản mẫu, xác thực, danh sách online | Đã triển khai và kiểm thử tự động |
-| M2 | Mời chat riêng, gửi tin, kết thúc và chuyển người chat | Chưa triển khai |
+| M2 | Mời chat riêng, gửi tin, kết thúc và chuyển người chat | Đã triển khai và kiểm thử TCP/CLI/GUI |
 | M3 | Nhóm, lời mời, tham gia, rời và gửi tin nhóm | Chưa triển khai |
 | M4 | Heartbeat, kiểm thử đầy đủ, demo LAN và báo cáo | Chưa triển khai |
 
 PING/ECHO ở M0 dùng kiểm tra đường truyền; ECHO trả về chính client gửi,
 chưa phải chức năng chuyển tin giữa hai user. Đã có lớp lưu trữ SQLite,
 hash/xác minh mật khẩu bằng libsodium, công cụ tạo tài khoản mẫu, worker xác thực,
-quản lý phiên, LOGIN/LOGOUT và danh sách/sự kiện online. Chat riêng, nhóm và heartbeat
-chưa được triển khai. Bằng chứng nghiệm thu M1: [TEST_PLAN.md](TEST_PLAN.md).
+quản lý phiên, LOGIN/LOGOUT, danh sách/sự kiện online và chat riêng trên terminal/GUI.
+Nhóm và heartbeat chưa được triển khai. Bằng chứng nghiệm thu M1/M2: [TEST_PLAN.md](TEST_PLAN.md).
 
 ## 3. Công nghệ và tổ chức xử lý
 

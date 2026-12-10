@@ -188,6 +188,21 @@
 .message-meta svg { width: 13px; height: 13px; color: #8bacdc; }
 .message-row.failed .message-bubble { background: #fff2ee; color: #a96655; }
 .message-row.failed .message-meta { color: #c87c67; }
+.message-row.received { align-items: flex-start; }
+.message-row.received .message-bubble { border-radius: 16px 16px 16px 4px; background: #eef3fb; color: #435a7e; }
+.message-system { margin: 6px auto; max-width: 90%; color: #8a9ab2; font-size: 11px; line-height: 1.8; text-align: center; }
+.active-chat-dot { width: 6px; height: 6px; border-radius: 50%; background: #3eb78c; }
+.chat-invitation { position: absolute; top: 96px; left: 50%; transform: translateX(-50%); z-index: 15; width: min(480px, calc(100% - 24px)); padding: 18px; border: 1px solid #dce8fb; border-radius: 16px; background: white; box-shadow: 0 12px 40px #1c41751c; }
+.invitation-summary { display: flex; align-items: center; gap: 12px; }
+.invitation-summary > div { min-width: 0; }
+.invitation-summary strong { display: block; color: #415d83; font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
+.invitation-summary p { margin: 4px 0 0; color: #8a9bb5; font-size: 11px; }
+.invitation-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 15px; }
+.chat-notice { display: flex; align-items: center; gap: 8px; padding: 9px 18px; background: #f1f6ff; color: #6a82a5; font-size: 11px; }
+.chat-notice > svg { width: 14px; height: 14px; flex-shrink: 0; }
+.chat-notice > button { margin-left: auto; }
+.private-chat-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 13px; color: #8295b0; font-size: 11px; line-height: 1.8; }
+.private-chat-actions > span { min-width: 0; }
 .no-matches { padding: 35px; color: #a2aec0; font-size: 12px; text-align: center; }
 .composer-area { position: relative; flex-shrink: 0; padding: 16px 23px 18px; }
 .composer { display: flex; align-items: flex-end; gap: 9px; min-height: 60px; border: 1px solid #e9edf5; border-radius: 13px; padding: 9px; background: #fafbfd; }
@@ -287,6 +302,8 @@
   .login-footer { padding: 25px 35px; }
 }
 @media (max-width: 720px) {
+  .chat-invitation { top: 90px; padding: 15px; }
+  .private-chat-actions { flex-wrap: wrap; }
   .workspace-page { padding: 0; min-height: 400px; grid-template-rows: minmax(0, 1fr); }
   .app-shell, .app-shell.hide-details { grid-template-columns: 58px minmax(0, 1fr); border: 0; border-radius: 0; }
   .conversation-panel { display: none; }

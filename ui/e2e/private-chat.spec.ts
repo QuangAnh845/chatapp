@@ -1,0 +1,116 @@
+import { expect, test, type Page } from '@playwright/test'
+import { mkdir } from 'node:fs/promises'
+
+async function login(page: Page, username: string) {
+  await page.goto('/')
+  await page.getByLabel('Tên đăng nhập', { exact: true }).fill(username)
+  await page.getByLabel('Mật khẩu', { exact: true }).fill('Chatapp123!')
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Tài khoản của tôi', exact: true })).toBeVisible()
+}
+
+test('private messages, busy user, switching and peer disconnect work with three browsers', async ({ page, browser }) => {
+  await mkdir('artifacts', { recursive: true })
+  const bobContext = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  const charlieContext = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  const bob = await bobContext.newPage()
+  const charlie = await charlieContext.newPage()
+  const errors: string[] = []
+  for (const current of [page, bob, charlie]) current.on('pageerror', error => errors.push(error.message))
+  try {
+    await login(page, 'alice')
+    await login(bob, 'bob')
+    await login(charlie, 'charlie')
+    await page.getByRole('button', { name: /^Bob Đang online/ }).click()
+    await page.getByRole('button', { name: 'Mời trò chuyện', exact: true }).click()
+    await expect(page.getByLabel('Nội dung tin nhắn')).toBeDisabled()
+    await expect(bob.getByRole('region', { name: 'Lời mời trò chuyện' })).toContainText('Alice muốn trò chuyện')
+
+    await charlie.getByRole('button', { name: /^Bob Đang online/ }).click()
+    await charlie.getByRole('button', { name: 'Mời trò chuyện', exact: true }).click()
+    await expect(charlie.getByRole('alert')).toContainText('đang có cuộc trò chuyện hoặc lời mời khác')
+    await bob.getByRole('button', { name: 'Chấp nhận', exact: true }).click()
+    await expect(page.getByLabel('Nội dung tin nhắn')).toBeEnabled()
+    await expect(bob.getByLabel('Nội dung tin nhắn')).toBeEnabled()
+
+    await page.getByLabel('Nội dung tin nhắn').fill('Chào Bob! 👋 Mình đang thử chat riêng.')
+    await page.getByLabel('Nội dung tin nhắn').press('Enter')
+    await expect(bob.locator('.message-row.received .message-bubble')).toHaveText('Chào Bob! 👋 Mình đang thử chat riêng.')
+    await expect(page.locator('.message-bubble')).toHaveCount(1)
+    await bob.getByLabel('Nội dung tin nhắn').fill('Chào Alice, mình nhận được rồi! ✨')
+    await bob.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click()
+    await expect(page.locator('.message-row.received .message-bubble')).toHaveText('Chào Alice, mình nhận được rồi! ✨')
+    await expect(charlie.locator('.message-bubble')).toHaveCount(0)
+    await page.screenshot({ path: 'artifacts/private-chat-desktop.png', fullPage: true })
+
+    await page.getByLabel('Nội dung tin nhắn').fill('Bản nháp dành riêng cho Bob')
+    await page.getByRole('button', { name: /^Charlie Đang online/ }).click()
+    await expect(page.getByLabel('Nội dung tin nhắn')).toHaveValue('')
+    await page.getByRole('button', { name: 'Chuyển cuộc trò chuyện', exact: true }).click()
+    await expect(bob.locator('.message-system').filter({ hasText: 'Alice đã kết thúc cuộc trò chuyện.' })).toBeVisible()
+    await charlie.getByRole('button', { name: 'Chấp nhận', exact: true }).click()
+    await expect(page.getByLabel('Nội dung tin nhắn')).toBeEnabled()
+    await page.getByLabel('Nội dung tin nhắn').fill('Chào Charlie!')
+    await page.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click()
+    await expect(charlie.locator('.message-row.received .message-bubble')).toHaveText('Chào Charlie!')
+    await charlieContext.close()
+    await expect(page.locator('.message-system').filter({ hasText: 'Charlie đã mất kết nối.' })).toBeVisible()
+    await expect(page.getByLabel('Nội dung tin nhắn')).toBeDisabled()
+    await page.getByRole('button', { name: /^Bob Đang online/ }).click()
+    await expect(page.getByLabel('Nội dung tin nhắn')).toHaveValue('Bản nháp dành riêng cho Bob')
+    expect(errors).toEqual([])
+    await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+  } finally {
+    await bobContext.close()
+    await charlieContext.close()
+  }
+})
+
+test('reject, cancel and explicitly end private chat', async ({ page, browser }) => {
+  const otherContext = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  const other = await otherContext.newPage()
+  try {
+    await login(page, 'david')
+    await login(other, 'eve')
+    await page.getByRole('button', { name: /^Eve Đang online/ }).click()
+    await page.getByRole('button', { name: 'Mời trò chuyện', exact: true }).click()
+    await other.getByRole('button', { name: 'Từ chối', exact: true }).click()
+    await expect(page.locator('.chat-notice')).toContainText('Eve đã từ chối lời mời.')
+    await expect(page.getByRole('region', { name: 'Lời mời trò chuyện' })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Mời trò chuyện', exact: true }).click()
+    await expect(other.getByRole('region', { name: 'Lời mời trò chuyện' })).toBeVisible()
+    await page.getByRole('button', { name: 'Hủy lời mời', exact: true }).click()
+    await expect(other.locator('.chat-notice')).toContainText('David đã hủy lời mời.')
+    await other.getByRole('button', { name: /^David Đang online/ }).click()
+    await other.getByRole('button', { name: 'Mời trò chuyện', exact: true }).click()
+    await page.getByRole('button', { name: 'Chấp nhận', exact: true }).click()
+    await expect(page.getByLabel('Nội dung tin nhắn')).toBeEnabled()
+    await page.getByRole('button', { name: 'Kết thúc trò chuyện', exact: true }).click()
+    await expect(other.locator('.message-system').filter({ hasText: 'David đã kết thúc cuộc trò chuyện.' })).toBeVisible()
+    await expect(page.getByLabel('Nội dung tin nhắn')).toBeDisabled()
+    await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+  } finally { await otherContext.close() }
+})
+
+test('mobile users can receive invitations from the list and exchange messages', async ({ page, browser }) => {
+  await mkdir('artifacts', { recursive: true })
+  await page.setViewportSize({ width: 390, height: 844 })
+  const otherContext = await browser.newContext({ viewport: { width: 390, height: 844 } })
+  const other = await otherContext.newPage()
+  try {
+    await login(page, 'frank')
+    await login(other, 'grace')
+    await page.getByRole('button', { name: /^Grace Đang online/ }).click()
+    await page.getByRole('button', { name: 'Mời trò chuyện', exact: true }).click()
+    await expect(other.getByRole('region', { name: 'Lời mời trò chuyện' })).toBeVisible()
+    await other.getByRole('button', { name: 'Chấp nhận', exact: true }).click()
+    await expect(other.getByLabel('Nội dung tin nhắn')).toBeEnabled()
+    await page.getByLabel('Nội dung tin nhắn').fill('Chào Grace 👋\nTin nhắn từ điện thoại.')
+    await page.getByLabel('Nội dung tin nhắn').press('Enter')
+    await expect(other.locator('.message-row.received .message-bubble')).toHaveText('Chào Grace 👋\nTin nhắn từ điện thoại.')
+    expect(await other.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await other.screenshot({ path: 'artifacts/private-chat-mobile.png', fullPage: true })
+    await other.getByRole('button', { name: 'Kết thúc trò chuyện', exact: true }).click()
+    await expect(page.locator('.message-system').filter({ hasText: 'Grace đã kết thúc cuộc trò chuyện.' })).toBeVisible()
+  } finally { await otherContext.close() }
+})
