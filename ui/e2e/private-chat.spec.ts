@@ -114,3 +114,51 @@ test('mobile users can receive invitations from the list and exchange messages',
     await expect(page.locator('.message-system').filter({ hasText: 'Grace đã kết thúc cuộc trò chuyện.' })).toBeVisible()
   } finally { await otherContext.close() }
 })
+
+test('all conversations keeps offline contacts after refresh and login without leaking between accounts', async ({ page, browser }) => {
+  const otherContext = await browser.newContext()
+  const other = await otherContext.newPage()
+  try {
+    await login(page, 'alice')
+    await login(other, 'bob')
+    await page.getByRole('button', { name: /^Bob Đang online/ }).click()
+    await page.getByRole('button', { name: 'Mời trò chuyện', exact: true }).click()
+    await other.getByRole('button', { name: 'Chấp nhận', exact: true }).click()
+    await other.getByLabel('Nội dung tin nhắn').fill('Vẫn xem được tin khi Bob offline.')
+    await other.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click()
+    await expect(page.locator('.message-bubble')).toHaveText('Vẫn xem được tin khi Bob offline.')
+    await other.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+
+    const offlineRow = page.getByRole('button', { name: 'Bob Hiện không online', exact: true })
+    await expect(offlineRow).toBeVisible()
+    await page.getByRole('button', { name: 'Cập nhật danh sách online', exact: true }).click()
+    await expect(offlineRow).toBeVisible()
+    await page.getByRole('radio', { name: /^Online/ }).click()
+    await expect(offlineRow).toHaveCount(0)
+    await page.getByRole('radio', { name: 'Tất cả', exact: true }).click()
+    await offlineRow.click()
+    await expect(page.locator('.message-bubble')).toHaveText('Vẫn xem được tin khi Bob offline.')
+    await expect(page.getByLabel('Nội dung tin nhắn')).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Mời trò chuyện', exact: true })).toBeDisabled()
+
+    // Reload creates a new session: the contact remains, while message history is still session-only.
+    await page.reload()
+    await login(page, 'alice')
+    await expect(offlineRow).toBeVisible()
+    await offlineRow.click()
+    await expect(page.locator('.message-bubble')).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: 'Bob', exact: true }).first()).toBeVisible()
+    await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+    await login(page, 'charlie')
+    await expect(offlineRow).toHaveCount(0)
+    await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+    await login(page, 'alice')
+    await expect(offlineRow).toBeVisible()
+
+    await login(other, 'bob')
+    await expect(page.getByRole('button', { name: /^Bob Đang online/ })).toHaveCount(1)
+    await expect(offlineRow).toHaveCount(0)
+    await page.getByRole('radio', { name: /^Online/ }).click()
+    await expect(page.getByRole('button', { name: /^Bob Đang online/ })).toBeVisible()
+  } finally { await otherContext.close() }
+})

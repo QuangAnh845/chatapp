@@ -18,6 +18,9 @@ Chức năng hiện hoạt động:
 - Mời chat riêng, chấp nhận/từ chối, hủy và nhận thông báo lời mời hết hạn sau 60 giây.
 - Tin nhắn hai chiều, emoji, tìm tin, xuống dòng, kết thúc và chuyển sang người khác.
 - Thông báo khi bên kia kết thúc, logout hoặc ngắt kết nối; bản nháp riêng từng người.
+- Tab **Tất cả** giữ người đã chat khi họ offline, kể cả sau tải lại/đăng nhập lại.
+  Tab **Online** chỉ hiện người đang kết nối. Danh sách người đã chat lưu trong
+  localStorage theo từng tài khoản trên trình duyệt này, chỉ gồm ID và username.
 
 Ghi chú là nội dung trong bộ nhớ của cửa sổ hiện tại, không phải lịch sử được
 lưu trong SQLite. Reload, đóng trang, mất kết nối hoặc logout sẽ làm mất ghi chú.
@@ -120,12 +123,14 @@ Trên Ubuntu thiếu thư viện chạy Chromium, cài một lần bằng
 
 - Node test: 6 tình huống framing và bridge, gồm UTF-8, dữ liệu chia nhỏ/gộp,
   socket riêng mỗi tab, đóng tab giải phóng TCP, từ chối origin khác và frame lỗi.
-- Playwright: 9 tình huống GUI với server C++ và SQLite thật. Kiểm tra đăng nhập,
+- Playwright: 10 tình huống GUI với server C++ và SQLite thật. Kiểm tra đăng nhập,
   hai user online/offline, ghi chú, tìm kiếm, logout, lỗi mật khẩu, phiên trùng,
   mobile, emoji, mất kết nối, giới hạn byte UTF-8 và HTML hiển thị như văn bản.
   Tab đang chọn được kiểm tra độ tương phản khi hệ điều hành dùng chế độ tối/sáng.
   Ba tình huống chat riêng kiểm tra ba browser, BUSY, không lộ tin cho người ngoài,
   chuyển chat, bản nháp riêng, đóng tab, từ chối/hủy/kết thúc và nhận lời mời trên mobile.
+  Một tình huống kiểm tra người offline vẫn ở Tất cả sau làm mới/tải lại/đăng nhập,
+  không ở Online, không lộ sang tài khoản khác và không bị trùng khi online lại.
 - Browser test tự seed database tạm, chọn cổng TCP khả dụng và khởi động UI trên
   5173. Nếu giao diện đang chạy trên 5173, có thể dùng cổng riêng cho kiểm thử:
   `UI_TEST_PORT=5174 npm run test:e2e`.
@@ -142,6 +147,7 @@ ui/src/components/glass-icon-button.tsx Nút biểu tượng dùng chung: kính,
 ui/src/index.css              Bố cục và phong cách giao diện
 ui/src/hooks/use-chat.ts      Trạng thái user, online, ghi chú, lời mời và chat riêng
 ui/src/lib/connection.ts      WebSocket, request_id và timeout
+ui/src/lib/conversation-contacts.ts Danh sách người đã chat trong localStorage theo tài khoản
 ui/src/components/liquid-glass/ Thành phần gốc được cài từ Liquid Glass UI
 ui/bridge/                    HTTP static server, WebSocket–TCP, framing
 ui/scripts/                   Chạy dev và server kiểm thử

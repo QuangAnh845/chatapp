@@ -101,7 +101,7 @@ Mốc kế tiếp là M3: nhóm, lời mời nhóm, thành viên và tin nhóm.
 
 ## 6. Kiểm thử GUI bổ sung
 
-Giao diện React có 6 Node test cho bridge/framing và 9 browser test dùng
+Giao diện React có 6 Node test cho bridge/framing và 10 browser test dùng
 server C++/SQLite thật. Các luồng gồm login/online/logout, hai user, ghi chú,
 mobile, lỗi đăng nhập, phiên trùng, mất kết nối, giới hạn UTF-8/XSS và độ tương
 phản của tab được chọn khi hệ điều hành dùng giao diện tối/sáng.
@@ -109,3 +109,8 @@ Ba browser test bổ sung kiểm tra chat riêng trên desktop/mobile: mời, nh
 nhắn hai chiều, BUSY, không lộ tin cho người ngoài, kết thúc/chuyển chat, bản nháp
 riêng, từ chối/hủy và đóng tab. Hướng dẫn và phạm vi tại [UI.md](UI.md).
 Các yêu cầu chat nhóm chưa hoàn thành.
+
+Một browser test kiểm tra danh sách chat offline: vẫn hiện ở Tất cả sau cập nhật
+online, reload và đăng nhập lại; ẩn ở Online; danh sách tách theo tài khoản;
+khi peer online lại cập nhật đúng một dòng. Chỉ danh sách liên hệ được lưu trên
+trình duyệt, lịch sử tin nhắn vẫn chỉ tồn tại trong phiên.

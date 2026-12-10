@@ -28,6 +28,7 @@ server C++, tài khoản SQLite và giao thức chat.
 - GUI đăng nhập/online/logout qua server C++ thật; ghi chú cá nhân trong phiên.
 - Chat riêng: mời, chấp nhận/từ chối, hủy lời mời và tự hết hạn sau 60 giây.
 - Gửi/nhận tin UTF-8, kết thúc, chuyển người chat, thông báo logout/ngắt kết nối.
+- Tab Tất cả giữ người đã chat khi offline và khi đăng nhập lại trên cùng trình duyệt.
 
 Chức năng sẽ triển khai tiếp:
 
