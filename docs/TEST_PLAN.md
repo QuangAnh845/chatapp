@@ -28,6 +28,7 @@ khi chạy. Không ghi vào database demo và không cần server đang mở s�
 | authentication | 11 tình huống TCP/pseudo-terminal bên dưới |
 | private_chat | Quyền chấp nhận/từ chối, một chat/lời mời mỗi người, hết hạn ở mốc 60 giây bằng đồng hồ truyền vào, dọn đúng một lần khi ngắt |
 | private_chat_integration | 8 tình huống TCP/CLI: tin hai chiều UTF-8 và không lộ người ngoài; hủy/từ chối/quyền; lời mời đua nhau/BUSY; kết thúc/chuyển chat; đầu vào và 4096 byte; reset/logout; ngắt lúc chờ; lệnh terminal thật |
+| history_integration | 7 tình huống: lưu qua logout/restart và ID không trùng; phân trang với UTF-8/control characters; chống đọc/giả reader; PING khi database bận và thứ tự tin/kết thúc; lỗi ghi không ack/phát tin; giới hạn 32 công việc; ghi trước logout và phiên mới không nhận sự kiện cũ |
 
 Các tình huống của `authentication`:
 
@@ -87,8 +88,8 @@ khi gửi `/online`; không giả định LOGIN hoàn thành ngay khi gửi xong
 6. Thử lại rồi đóng client Charlie: Alice nhận CHAT_ENDED trước USER_OFFLINE.
 7. Thử lời mời bị từ chối, bị hủy, hoặc chờ 60 giây để nhận expired.
 
-Có thể thay một client terminal bằng GUI; xem [UI.md](UI.md). Lịch sử chỉ giữ
-trong phiên trình duyệt, không có tin offline hoặc khôi phục sau đăng nhập lại.
+Có thể thay một client terminal bằng GUI; xem [UI.md](UI.md). Tin riêng lưu SQLite,
+đọc lại sau đăng nhập bằng CHAT_LIST/CHAT_HISTORY. Không hỗ trợ gửi tin offline.
 
 ## 5. Chưa nghiệm thu
 
@@ -101,7 +102,7 @@ Mốc kế tiếp là M3: nhóm, lời mời nhóm, thành viên và tin nhóm.
 
 ## 6. Kiểm thử GUI bổ sung
 
-Giao diện React có 6 Node test cho bridge/framing và 10 browser test dùng
+Giao diện React có 6 Node test cho bridge/framing và 11 browser test dùng
 server C++/SQLite thật. Các luồng gồm login/online/logout, hai user, ghi chú,
 mobile, lỗi đăng nhập, phiên trùng, mất kết nối, giới hạn UTF-8/XSS và độ tương
 phản của tab được chọn khi hệ điều hành dùng giao diện tối/sáng.
@@ -112,5 +113,6 @@ Các yêu cầu chat nhóm chưa hoàn thành.
 
 Một browser test kiểm tra danh sách chat offline: vẫn hiện ở Tất cả sau cập nhật
 online, reload và đăng nhập lại; ẩn ở Online; danh sách tách theo tài khoản;
-khi peer online lại cập nhật đúng một dòng. Chỉ danh sách liên hệ được lưu trên
-trình duyệt, lịch sử tin nhắn vẫn chỉ tồn tại trong phiên.
+khi peer online lại cập nhật đúng một dòng. Một browser test khác gửi 22 tin,
+kiểm tra tải lại lịch sử qua reload/login và trên context mới không có localStorage,
+phân trang, thứ tự/không trùng, đúng người gửi/người nhận và tách dữ liệu tài khoản.

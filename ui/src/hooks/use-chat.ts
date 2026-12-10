@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChatConnection, friendlyError, type LoginResult, type User } from '@/lib/connection'
+import { ChatConnection, friendlyError, type HistoryPage, type LoginResult, type User } from '@/lib/connection'
 import { loadConversationContacts, rememberConversationContact } from '@/lib/conversation-contacts'
 
 export type Person = User & { online: boolean }
 export type Note = { id: string; text: string; time: string; status: 'sending' | 'sent' | 'failed'; mine?: boolean; system?: boolean }
 type Invitation = { id: string; peer: User; incoming: boolean; expiresAt: string }
 type ActiveChat = { id: string; peer: User }
+type HistoryState = { loaded: boolean; loading: boolean; before: string | null; failed: boolean }
 
 export function useChat() {
   const connection = useMemo(() => new ChatConnection(), [])
@@ -28,6 +29,8 @@ export function useChat() {
   const [notice, setNotice] = useState('')
   const [chatBusy, setChatBusy] = useState(false)
   const busyRef = useRef(false)
+  const [history, setHistory] = useState<Record<string, HistoryState>>({})
+  const historyState = useRef<Record<string, HistoryState>>({})
 
   function clearPrivate() {
     activeRef.current = null
@@ -38,6 +41,8 @@ export function useChat() {
     setInvitation(null)
     setMessages({})
     setNotice('')
+    historyState.current = {}
+    setHistory({})
   }
 
   function addSystem(peer: User, text: string, id: string) {
@@ -145,6 +150,18 @@ export function useChat() {
       identity.current = result.user
       signedIn.current = true
       setUser(result.user)
+      // Saved messages also make the contact available on another browser.
+      let after: string | null = null
+      do {
+        const page: { users: User[]; next_after_user_id: string | null } = await connection.request('CHAT_LIST', after ? { after_user_id: after } : {})
+        if (identity.current !== result.user) return
+        setPeople(current => {
+          const updated = { ...current }
+          for (const person of page.users) updated[person.user_id] = current[person.user_id] ?? { ...person, online: false }
+          return updated
+        })
+        after = page.next_after_user_id
+      } while (after)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Chưa thể đăng nhập.')
     } finally {
@@ -189,6 +206,36 @@ export function useChat() {
       setNotes(current => current.map(note => note.id === id ? { ...note, text: result.text, status: 'sent' } : note))
     } catch {
       setNotes(current => current.map(note => note.id === id ? { ...note, status: 'failed' } : note))
+    }
+  }
+
+  async function loadHistory(peerId: string, older = false) {
+    const account = identity.current
+    const state = historyState.current[peerId]
+    if (!account || state?.loading || (!older && state?.loaded) || (older && !state?.before)) return
+    const update = (next: HistoryState) => {
+      historyState.current = { ...historyState.current, [peerId]: next }
+      setHistory(historyState.current)
+    }
+    update({ loaded: state?.loaded ?? false, loading: true, before: state?.before ?? null, failed: false })
+    try {
+      const page = await connection.request<HistoryPage>('CHAT_HISTORY', {
+        peer_user_id: peerId, ...(older && state?.before ? { before: state.before } : {}),
+      })
+      if (identity.current !== account) return
+      setMessages(current => {
+        const previous = current[peerId] ?? []
+        const known = new Set(previous.map(message => message.id))
+        const saved: Note[] = page.messages.filter(message => !known.has(message.message_id)).map(message => ({
+          id: message.message_id, text: message.text, time: message.sent_at, status: 'sent', mine: message.sender.user_id === account.user_id,
+        }))
+        return { ...current, [peerId]: [...saved, ...previous] }
+      })
+      update({ loaded: true, loading: false, before: page.next_before, failed: false })
+    } catch (cause) {
+      if (identity.current !== account) return
+      update({ loaded: state?.loaded ?? false, loading: false, before: state?.before ?? null, failed: true })
+      setError(cause instanceof Error ? cause.message : 'Chưa tải được lịch sử trò chuyện.')
     }
   }
 
@@ -244,6 +291,7 @@ export function useChat() {
   return { user, people: Object.values(people).sort((a, b) => a.username.localeCompare(b.username)),
     notes, error, loggingIn, loggingOut, refreshing, login, logout, refresh, sendNote,
     activeChat, invitation, messages, notice, chatBusy, requestChat, respondToInvitation,
+    history, loadHistory,
     endChat: () => performChat(endCurrent), sendPrivate,
     clearError: () => setError(''), clearNotice: () => setNotice('') }
 }

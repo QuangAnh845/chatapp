@@ -115,11 +115,13 @@ RẢNH -> CHỜ_PHẢN_HỒI -> ĐANG_CHAT -> RẢNH
 
 ### 5.4. Tồn tại và bảo đảm tin nhắn
 
-- SQLite chỉ lưu tài khoản trong phạm vi chính.
-- Nhóm, thành viên, lời mời và chat riêng nằm trong RAM, mất khi server restart.
-- Không lưu lịch sử, không giao tin offline, không phát lại sau reconnect.
+- SQLite lưu tài khoản và tin nhắn chat riêng theo yêu cầu bổ sung lưu lịch sử.
+- Nhóm, thành viên, lời mời và phiên chat đang hoạt động nằm trong RAM, mất khi server restart.
+- Lịch sử tin riêng được tải lại sau login bằng CHAT_LIST/CHAT_HISTORY. Không giao tin offline
+  hoặc tự khôi phục phiên chat đang hoạt động; muốn gửi tiếp cần lời mời mới.
 - RESPONSE thành công nghĩa là server đã kiểm tra và chấp nhận xử lý;
   không đồng nghĩa người nhận đã đọc hoặc ứng dụng người nhận đã nhận.
+- Với PRIVATE_MESSAGE, server chỉ trả thành công/phát sự kiện sau khi SQLite commit.
 - Client chỉ hiển thị tin đã gửi khi nhận sự kiện tin nhắn từ server để tránh in trùng.
 - Không tự động retry lệnh thay đổi trạng thái khi mất kết nối vì chưa có deduplication.
 

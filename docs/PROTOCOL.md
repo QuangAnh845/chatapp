@@ -141,7 +141,7 @@ Gửi ngay sau accept, trước các phản hồi khác:
     "server": "chatapp",
     "stage": "private_chat",
     "max_payload_bytes": 65536,
-    "implemented_operations": ["PING", "ECHO", "LOGIN", "LOGOUT", "ONLINE_LIST", "CHAT_REQUEST", "CHAT_ACCEPT", "CHAT_REJECT", "PRIVATE_MESSAGE", "CHAT_END"]
+    "implemented_operations": ["PING", "ECHO", "LOGIN", "LOGOUT", "ONLINE_LIST", "CHAT_REQUEST", "CHAT_ACCEPT", "CHAT_REJECT", "PRIVATE_MESSAGE", "CHAT_END", "CHAT_LIST", "CHAT_HISTORY"]
   }
 }
 ```
@@ -247,8 +247,9 @@ Thứ tự xử lý:
 1. CHAT_REQUEST thành công: trả RESPONSE cho A, phát CHAT_REQUESTED cho B.
 2. CHAT_ACCEPT thành công: trả RESPONSE cho B, phát CHAT_STARTED cho cả hai.
    Không phát CHAT_REQUEST_CLOSED cho lời mời đã chấp nhận.
-3. PRIVATE_MESSAGE: kiểm tra phiên/quyền/trạng thái, cấp message_id, xếp RESPONSE
-   rồi sự kiện tin nhắn cho cả hai. Người gửi hiển thị theo sự kiện.
+3. PRIVATE_MESSAGE: kiểm tra phiên/quyền/trạng thái, cấp message_id, ghi SQLite
+   trên worker; chỉ sau commit mới xếp RESPONSE rồi sự kiện tin cho cả hai.
+   Lỗi ghi trả INTERNAL_ERROR và không phát tin. Người gửi hiển thị theo sự kiện.
 4. CHAT_END: trả RESPONSE cho bên gọi rồi phát CHAT_ENDED hoặc CHAT_REQUEST_CLOSED.
 5. Client `/switch` đợi CHAT_END thành công rồi mới gửi CHAT_REQUEST mới.
 
@@ -256,7 +257,34 @@ Khi đã hết hạn hoặc đã kết thúc, không phát lại sự kiện. Re
 REQUEST_EXPIRED nếu bản ghi hết hạn còn được giữ ngắn hạn, hoặc NOT_FOUND nếu đã dọn.
 Implementation hiện dọn ngay khi hết hạn, nên trả NOT_FOUND. Thời hạn được kiểm
 tra bằng steady clock trong vòng lặp mạng; expires_at UTC dùng cho hiển thị.
-Server không lưu lịch sử tin nhắn và không hỗ trợ gửi khi người nhận offline.
+Server lưu tin nhắn riêng; không hỗ trợ gửi khi người nhận offline.
+
+### Lịch sử riêng — đã triển khai
+
+Đã đăng nhập mới dùng được. Reader luôn lấy từ phiên server, bỏ qua user_id/sender_id
+do client thêm. Không cần chat đang hoạt động hoặc peer online để đọc tin đã lưu.
+
+| Request | Payload | Result |
+|---|---|---|
+| CHAT_LIST | after_user_id tùy chọn | users: User[], next_after_user_id: string hoặc null |
+| CHAT_HISTORY | peer_user_id, before tùy chọn | peer: User, messages: StoredMessage[], next_before: string hoặc null |
+
+CHAT_LIST chỉ trả peer đã có tin gửi/nhận với chính reader; tối đa 50 peer/trang,
+sắp theo user_id tăng dần. CHAT_HISTORY chỉ truy vấn cặp reader/peer, trả rỗng nếu
+không có tin giữa hai người. Peer không tồn tại trả NOT_FOUND. Peer là chính mình,
+ID sai kiểu/rỗng/quá 64 byte, cursor sai định dạng trả INVALID_REQUEST.
+
+StoredMessage gồm history_id, message_id, conversation_id, sender: User, text, sent_at.
+Mỗi trang tối đa 20 tin và khoảng 48 KB JSON dữ liệu tin, luôn dưới frame 64 KiB.
+Tin trong trang theo thứ tự cũ → mới. before là chuỗi số nguyên dương int64,
+loại bản ghi có history_id bằng hoặc lớn hơn cursor. next_before là ID cũ nhất
+của trang nếu còn tin cũ hơn, null nếu đã hết. message_id có tiền tố ngẫu nhiên
+mỗi lần chạy server để không trùng qua restart. Xem [HISTORY.md](HISTORY.md).
+
+Worker lịch sử có tối đa 32 công việc gồm cả kết quả chờ lấy. Đầy trả LIMIT_EXCEEDED.
+Vòng lặp mạng giữ thứ tự phản hồi/sự kiện nghiệp vụ khi chờ commit, kể cả khi
+CHAT_END/LOGOUT đến ngay sau gửi tin; PING/ECHO vẫn trả trực tiếp. Đích phát sự kiện
+được gắn với connection_id tại lúc xử lý, không chuyển sự kiện cũ sang phiên mới.
 
 Ví dụ request gửi tin:
 
@@ -376,7 +404,8 @@ quyết định kết quả; không dùng timestamp do client gửi để phân 
 - User rời nhóm trước khi tin nhóm được xử lý: không được gửi hoặc nhận tin đó.
 - Socket đóng khi response đã xếp hàng: kết quả có thể không tới client.
 - Worker login trả muộn: chỉ áp dụng nếu cùng connection_id còn tồn tại và đang chờ auth.
-- Reconnect là phiên mới: phải LOGIN lại, không khôi phục chat riêng hoặc replay event.
+- Reconnect là phiên mới: phải LOGIN lại, không khôi phục phiên chat đang hoạt động
+  hoặc replay event; dùng CHAT_LIST/CHAT_HISTORY để đọc tin đã lưu.
 
 Không cam kết giao đúng một lần khi đứt mạng. Nếu cần trạng thái delivered/read
 hoặc retry an toàn trong tương lai, phải bổ sung ACK và deduplication riêng.

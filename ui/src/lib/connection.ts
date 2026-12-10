@@ -6,6 +6,8 @@ export type WireMessage = {
   payload: Record<string, unknown>
 }
 export type LoginResult = { user: User; online_users: User[]; groups: unknown[] }
+export type StoredMessage = { history_id: string; message_id: string; conversation_id: string; sender: User; text: string; sent_at: string }
+export type HistoryPage = { peer: User; messages: StoredMessage[]; next_before: string | null }
 
 const errorMessages: Record<string, string> = {
   INVALID_CREDENTIALS: 'Tên đăng nhập hoặc mật khẩu chưa đúng. Bạn thử lại nhé.',
@@ -125,7 +127,7 @@ export class ChatConnection {
         this.pending.delete(requestId)
         reject(new Error('Chờ phản hồi quá lâu. Hãy kết nối lại rồi thử lại.'))
         // An ambiguous state-changing timeout must not retain a hidden server session.
-        if (type === 'LOGIN' || type === 'LOGOUT' || type.startsWith('CHAT_') || type === 'PRIVATE_MESSAGE') {
+        if (['LOGIN', 'LOGOUT', 'CHAT_REQUEST', 'CHAT_ACCEPT', 'CHAT_REJECT', 'CHAT_END', 'PRIVATE_MESSAGE'].includes(type)) {
           this.ready = false
           this.socket?.close()
         }

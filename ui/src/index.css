@@ -191,6 +191,7 @@
 .message-row.received { align-items: flex-start; }
 .message-row.received .message-bubble { border-radius: 16px 16px 16px 4px; background: #eef3fb; color: #435a7e; }
 .message-system { margin: 6px auto; max-width: 90%; color: #8a9ab2; font-size: 11px; line-height: 1.8; text-align: center; }
+.history-toolbar { display: flex; justify-content: center; padding: 8px; color: #788cab; font-size: 12px; }
 .active-chat-dot { width: 6px; height: 6px; border-radius: 50%; background: #3eb78c; }
 .chat-invitation { position: absolute; top: 96px; left: 50%; transform: translateX(-50%); z-index: 15; width: min(480px, calc(100% - 24px)); padding: 18px; border: 1px solid #dce8fb; border-radius: 16px; background: white; box-shadow: 0 12px 40px #1c41751c; }
 .invitation-summary { display: flex; align-items: center; gap: 12px; }

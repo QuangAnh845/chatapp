@@ -29,14 +29,16 @@ server C++, tài khoản SQLite và giao thức chat.
 - Chat riêng: mời, chấp nhận/từ chối, hủy lời mời và tự hết hạn sau 60 giây.
 - Gửi/nhận tin UTF-8, kết thúc, chuyển người chat, thông báo logout/ngắt kết nối.
 - Tab Tất cả giữ người đã chat khi offline và khi đăng nhập lại trên cùng trình duyệt.
+- Tin nhắn riêng lưu SQLite ở server; xem lại sau reload, logout, restart server
+  hoặc trên trình duyệt khác. Có nút tải thêm tin cũ và kiểm tra quyền từng tài khoản.
 
 Chức năng sẽ triển khai tiếp:
 
 - Tạo nhóm, mời, tham gia, rời nhóm và gửi tin nhóm.
 - Heartbeat để phát hiện mất mạng, demo LAN và kiểm thử tải đầy đủ.
 
-**Tin nhắn chat riêng chỉ giữ trong bộ nhớ phiên trình duyệt, không lưu SQLite.
-Chat nhóm và heartbeat chưa được triển khai.** ECHO vẫn chỉ trả về chính người gửi.
+**Tin nhắn riêng được xác nhận sau khi lưu SQLite thành công. Chat nhóm và
+heartbeat chưa được triển khai.** Ghi chú ECHO vẫn chỉ giữ trong phiên hiện tại.
 
 ## Công nghệ
 
@@ -147,6 +149,8 @@ RESPONSE của LOGIN. Mật khẩu không hiển thị khi gõ. Sau đó dùng:
 - `/msg <text>`: gửi tin vào cuộc chat đang hoạt động.
 - `/end`: kết thúc chat hoặc hủy/từ chối lời mời hiện tại; tài khoản vẫn online.
 - `/switch <username>`: đợi kết thúc chat/lời mời hiện tại rồi mới mời người khác.
+- `/chats [after_user_id]`: danh sách người có tin nhắn đã lưu; dùng cursor trong kết quả để tải trang tiếp.
+- `/history <user_id> [before]`: lịch sử với user đó; dùng `next_before` để xem tin cũ hơn.
 - `/logout`: đăng xuất và đóng client sau khi nhận phản hồi.
 - `/ping`: server phản hồi `pong: true`.
 - `/echo <text>`: server trả lại nội dung đã gửi.
@@ -172,7 +176,7 @@ Sau khi build:
 ctest --test-dir build --output-on-failure
 ```
 
-Chín bộ kiểm thử gồm:
+Mười bộ kiểm thử gồm:
 
 - `sessions`: vòng đời phiên, từ chối trùng tài khoản, bỏ qua kết quả của phiên cũ.
 - `auth_worker`: giới hạn 32 công việc, pipe thông báo và lỗi khởi động database.
@@ -187,6 +191,8 @@ Chín bộ kiểm thử gồm:
 - `private_chat`: quyền tham gia, giữ chỗ, hết hạn đúng 60 giây và giải phóng khi ngắt.
 - `private_chat_integration`: 8 tình huống TCP/CLI, gồm chat hai chiều, cách ly
   người ngoài, lời mời đua nhau, chuyển chat, lỗi đầu vào, logout và reset socket.
+- `history_integration`: lưu qua restart, phân quyền, phân trang theo byte,
+  lỗi ghi, PING khi database bận, giới hạn hàng đợi và logout khi đang ghi.
 
 Script tích hợp tự khởi động server trên cổng khả dụng và dọn tiến trình sau khi
 chạy; không cần mở server thủ công hoặc cài gói Python bên ngoài.
@@ -213,3 +219,4 @@ chatapp/
 - [Tài khoản mẫu](docs/ACCOUNTS.md): công cụ seed, dữ liệu SQLite và password hash.
 - [Kế hoạch kiểm thử](docs/TEST_PLAN.md): bằng chứng nghiệm thu M1/M2 và phần chưa thực hiện.
 - [Giao diện](docs/UI.md): cách chạy, tính năng hiện có và kiểm thử GUI.
+- [Lưu lịch sử](docs/HISTORY.md): schema, API, bảo đảm ghi và cách xem lại tin nhắn.
