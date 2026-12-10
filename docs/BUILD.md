@@ -1,13 +1,11 @@
-# Build, chạy và kiểm thử bộ khung TCP
+# Build, chạy và kiểm thử M1
 
 ## 1. Mốc hiện tại
 
-M0 có server TCP phục vụ nhiều kết nối bằng `poll()`/nonblocking I/O và client
-terminal có thread nhận độc lập. Hai thao tác chạy được là PING và ECHO.
-ECHO trả dữ liệu về chính người gửi để kiểm tra đường truyền, chưa chuyển tới user khác.
-
-Đã bổ sung phần lưu trữ tài khoản của M1: SQLite, hash/xác minh mật khẩu bằng
-libsodium và công cụ `seed_users`. Server chưa xử lý đăng nhập qua mạng.
+M0 và M1 đã có server `poll()`/nonblocking, client nhận trên thread riêng,
+SQLite/libsodium, xác thực qua worker, quản lý phiên và danh sách online.
+Các thao tác chạy được: PING, ECHO, LOGIN, LOGOUT và ONLINE_LIST.
+Chat riêng, nhóm và heartbeat chưa triển khai. ECHO chỉ trả về chính người gửi.
 
 Yêu cầu sản phẩm: [REQUIREMENTS.md](REQUIREMENTS.md).
 Giao thức đầy đủ và trạng thái triển khai: [PROTOCOL.md](PROTOCOL.md).
@@ -36,6 +34,8 @@ ctest --test-dir build --output-on-failure
 
 CTest chạy:
 
+- `sessions`: trạng thái phiên, một phiên/tài khoản và loại kết quả connection_id cũ.
+- `auth_worker`: 32 công việc tối đa, lấy kết quả qua pipe và lỗi mở database.
 - `framing`: byte order, mọi điểm tách header/body, gộp frame, Unicode,
   frame tối đa, độ dài lỗi, request envelope.
 - `tcp_integration`: server thật trên cổng tự cấp, frame tách/gộp, lỗi JSON/UTF-8,
@@ -45,6 +45,8 @@ CTest chạy:
   vào và bảo toàn tài khoản hiện có.
 - `seed_users_integration`: SQLite trên file thật; seed lặp, thêm tài khoản thiếu,
   rollback khi lỗi giữa chừng, unique username, đường dẫn mặc định và đầu vào lỗi.
+- `authentication`: 11 tình huống đăng nhập và presence; kiểm tra client bằng
+  pseudo-terminal để xác nhận ẩn mật khẩu và khôi phục echo khi thoát/ngắt.
 
 Script test tự khởi động và dọn server/client, không dùng cổng cố định hay thư viện pip.
 
@@ -52,6 +54,7 @@ Chạy riêng integration để xem từng tình huống:
 
 ```bash
 python3 tests/integration.py --server build/chat_server --client build/chat_client
+python3 tests/auth_integration.py --server build/chat_server --client build/chat_client --seed build/seed_users
 ```
 
 ## 4. Tạo dữ liệu tài khoản
@@ -91,36 +94,62 @@ cd /mnt/f/Code/chatapp
 Nhập từng lệnh rồi đợi phản hồi:
 
 ```text
+/login alice
+```
+
+Ở dòng nhập mật khẩu, gõ `Chatapp123!` (không hiện khi gõ). Đợi RESPONSE của LOGIN,
+rồi dùng:
+
+```text
+/online
 /ping
 /echo Xin chào 👋
-/raw {"version":1,"type":"LOGIN","request_id":"manual-1","payload":{"username":"alice","password":"example-only"}}
-/quit
+/logout
 ```
 
 `/ping` nhận RESPONSE có `pong: true`; `/echo` nhận lại nội dung.
-LOGIN hiện nhận `NOT_IMPLEMENTED`; công cụ seed chưa được nối vào luồng xác thực mạng.
+LOGIN nhận user, online_users (loại chính mình) và groups `[]` ở M1. Mở client
+khác, đăng nhập `bob` bằng cùng mật khẩu demo để thấy USER_ONLINE. Khi bob dùng
+`/logout` hoặc `/quit`, alice nhận USER_OFFLINE. `/online` luôn trả snapshot mới.
+
+`/logout` đợi phản hồi rồi thoát; `/quit` đóng ngay. Đăng nhập trùng tài khoản
+nhận ALREADY_ONLINE. Khi chờ nhập mật khẩu, Ctrl+C hủy và thoát, khôi phục echo.
 Server gửi HELLO ngay khi kết nối, trong đó có danh sách thao tác đã triển khai.
-Không nhập mật khẩu thật vào `/raw`; lệnh này chỉ dùng debug giao thức.
+`/raw <JSON>` chỉ dùng debug giao thức; đăng nhập thông thường dùng `/login`.
 
 Tắt server bằng Ctrl+C; các client đang kết nối hiển thị mất kết nối và tự thoát.
-Client trả exit code 0 khi `/quit`/EOF bình thường, 1 khi kết nối hoặc I/O thất bại.
+Client trả exit code 0 khi `/logout`, `/quit`, Ctrl+C hoặc EOF bình thường;
+1 khi kết nối hoặc I/O thất bại.
 EOF đóng kết nối ngay, không đợi các request còn chờ; kiểm tra tương tác nên đợi
 phản hồi trước khi `/quit` hoặc đóng stdin.
 
 ## 6. Tham số và giới hạn hiện tại
 
 ```text
-chat_server [IPv4 bind address] [port]
+chat_server [IPv4 bind address] [port] [database path]
 chat_client [server host] [port]
 ```
 
 Mặc định: `127.0.0.1:5555`. Server cho phép port `0` để hệ điều hành tự chọn
 và in `LISTENING <host> <port>`. Client chấp nhận IPv4 hoặc hostname.
+Database mặc định `data/chatapp.sqlite3`, tính từ thư mục hiện tại. Chạy seed
+trước lần đầu để tạo thư mục và tài khoản. Server chỉ tạo schema nếu chưa có,
+không tự seed. Không mở được database thì server báo lỗi và thoát trước khi listen.
+
+Dùng database khác phải truyền đúng file đã seed:
+
+```bash
+./build/seed_users data/demo.sqlite3
+./build/chat_server 127.0.0.1 5555 data/demo.sqlite3
+```
 
 Server hiện giới hạn 64 kết nối, 64 KiB/frame, 1 MiB hàng đợi gửi/kết nối;
 đóng kết nối có frame dở quá 15 giây hoặc hàng đợi không gửi tiến triển quá 30 giây.
 Mỗi vòng xử lý tối đa 64 KiB đọc và 64 KiB ghi cho một client để chia lượt phục vụ.
-Lỗi dữ liệu không được dùng làm log nội dung thô, tránh in dữ liệu LOGIN tương lai.
+Lỗi dữ liệu không được dùng làm log nội dung thô, tránh in dữ liệu LOGIN.
+Một worker xử lý xác thực, tối đa 32 công việc gồm cả kết quả chưa được lấy;
+quá tải trả LIMIT_EXCEEDED. Kết quả xác thực không chặn I/O của các kết nối khác.
+Hiện chưa có heartbeat, nên sự cố mất mạng im lặng chưa có bảo đảm phát hiện trong 30 giây.
 
 Muốn lắng nghe trên các interface IPv4:
 
@@ -137,8 +166,9 @@ không chứng minh đã chạy LAN; đó là bài nghiệm thu ở mốc sau.
 common/framing.*     Mã hóa và giải mã frame theo luồng byte
 common/protocol.*    Envelope JSON, phản hồi/lỗi, danh sách thao tác dự kiến
 common/socket.*      RAII file descriptor, listen/connect, gửi hết ở client
-server/main.cpp     poll, nonblocking, bộ đệm/timeout từng kết nối, PING/ECHO
-server/auth/        Khởi tạo libsodium, hash/xác minh mật khẩu
+server/main.cpp     poll, I/O, dispatch request và phát sự kiện online/offline
+server/auth/        Hash/xác minh mật khẩu, worker và pipe thông báo
+server/sessions/    Trạng thái phiên, connection_id và danh sách online
 server/storage/     Bảng users và truy vấn SQLite
 client/main.cpp     Đọc lệnh, luồng nhận, hiển thị thông điệp
 tools/seed_users.cpp Công cụ thêm tài khoản demo
@@ -146,5 +176,4 @@ tests/              Unit test C++ và integration test Python
 docs/               Yêu cầu, giao thức, hướng dẫn này
 ```
 
-Đã có công cụ tạo tài khoản mẫu; client/server vẫn chưa hỗ trợ LOGIN.
-Không xem PING/ECHO là bài chat hoàn chỉnh.
+Xem [TEST_PLAN.md](TEST_PLAN.md) để biết các tình huống đã kiểm tra ở M1.

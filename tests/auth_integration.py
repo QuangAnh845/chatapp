@@ -196,9 +196,20 @@ class AuthTests(unittest.TestCase):
         self.logout(replacement)
         self.logout(observer)
 
-    def start_terminal(self):
+    def test_logout_ignores_pipelined_commands_after_it(self):
+        sock = self.connect()
+        self.login(sock, "ivan")
+        sock.sendall(frame(request("LOGOUT", "bye")) +
+                     frame(request("LOGIN", "after", {"username": "judy", "password": "Chatapp123!"})))
+        self.assertEqual(self.response(sock, "bye")["type"], "RESPONSE")
+        self.assertEqual(sock.recv(1), b"")
+        fresh = self.connect()
+        self.assertEqual(self.login(fresh, "judy")["type"], "RESPONSE")
+        self.logout(fresh)
+
+    def start_terminal(self, port=None):
         master, slave = pty.openpty()
-        process = subprocess.Popen([CLIENT, "127.0.0.1", str(self.port)], stdin=slave,
+        process = subprocess.Popen([CLIENT, "127.0.0.1", str(port or self.port)], stdin=slave,
                                    stdout=slave, stderr=slave, start_new_session=True)
 
         def cleanup():
@@ -241,6 +252,21 @@ class AuthTests(unittest.TestCase):
         process.send_signal(signal.SIGINT)
         self.assertEqual(process.wait(timeout=5), 0)
         self.assertTrue(termios.tcgetattr(slave)[3] & termios.ECHO)
+
+    def test_cli_restores_echo_when_server_disconnects_at_password_prompt(self):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            listener.settimeout(5)
+            process, master, slave = self.start_terminal(listener.getsockname()[1])
+            peer, _ = listener.accept()
+            with peer:
+                self.terminal_until(master, b"Commands:")
+                os.write(master, b"/login alice\n")
+                self.terminal_until(master, b"Password (input hidden):")
+                peer.shutdown(socket.SHUT_RDWR)
+            self.assertEqual(process.wait(timeout=5), 1)
+            self.assertTrue(termios.tcgetattr(slave)[3] & termios.ECHO)
 
 
 if __name__ == "__main__":

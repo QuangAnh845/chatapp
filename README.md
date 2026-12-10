@@ -5,9 +5,9 @@ Project sử dụng TCP socket POSIX trên Linux/Ubuntu WSL2, với giao diện 
 
 ## Trạng thái hiện tại
 
-Project đã hoàn thành **M0: bộ khung truyền dữ liệu TCP** và phần lưu trữ tài khoản
-của M1. Server phục vụ nhiều client; mỗi client có thể kiểm tra kết nối và gửi dữ
-liệu để server trả lại. Công cụ riêng dùng để tạo cơ sở dữ liệu và tài khoản mẫu.
+Project đã hoàn thành **M0: bộ khung TCP** và **M1: đăng nhập, quản lý phiên,
+danh sách online**. Client đăng nhập bằng tài khoản SQLite, nhận danh sách user
+online và các sự kiện khi người khác đăng nhập/đăng xuất hoặc ngắt kết nối.
 
 Đã triển khai:
 
@@ -20,16 +20,18 @@ liệu để server trả lại. Công cụ riêng dùng để tạo cơ sở d�
 - Kiểm thử framing và tích hợp TCP, gồm 20 client đồng thời.
 - Bảng tài khoản SQLite, hash mật khẩu Argon2id bằng libsodium.
 - Công cụ `seed_users` tạo 10 tài khoản mẫu và giữ nguyên tài khoản đã tồn tại.
+- Xác thực qua worker riêng, hàng đợi giới hạn và pipe đánh thức vòng lặp mạng.
+- `/login` với mật khẩu nhập ẩn, `/logout`, một phiên cho mỗi tài khoản.
+- `/online`, snapshot sau login và sự kiện `USER_ONLINE`/`USER_OFFLINE`.
 
 Chức năng sẽ triển khai tiếp:
 
-- Đăng nhập, quản lý phiên và danh sách user online.
 - Chat riêng, kết thúc cuộc trò chuyện và chuyển người chat.
 - Tạo nhóm, mời, tham gia, rời nhóm và gửi tin nhóm.
 - Heartbeat để phát hiện mất mạng, demo LAN và kiểm thử tải đầy đủ.
 
-**ECHO hiện chỉ trả dữ liệu về chính client gửi. Đăng nhập và chuyển tin giữa
-các user chưa được triển khai.**
+**ECHO hiện chỉ trả dữ liệu về chính client gửi. Chat riêng, chat nhóm và
+heartbeat chưa được triển khai.**
 
 ## Công nghệ
 
@@ -39,7 +41,7 @@ các user chưa được triển khai.**
 | Môi trường | Linux hoặc Ubuntu trên WSL2 |
 | Mạng | TCP/IPv4, POSIX socket |
 | Xử lý kết nối | `poll()`, nonblocking I/O |
-| Đa luồng | `std::thread` ở client |
+| Đa luồng | Thread nhận ở client, worker xác thực ở server |
 | Dữ liệu truyền | JSON UTF-8, nlohmann/json |
 | Tài khoản | SQLite, libsodium/Argon2id |
 | Build và kiểm thử | CMake, CTest, Python standard library |
@@ -75,7 +77,7 @@ Từ thư mục gốc của project, sau khi build:
 Công cụ tạo `data/chatapp.sqlite3` và thêm 10 tài khoản mẫu. Chạy lại chỉ thêm
 tài khoản còn thiếu, không thay đổi ID hoặc mật khẩu của tài khoản đã có.
 Xem danh sách tài khoản và mật khẩu demo tại [ACCOUNTS.md](docs/ACCOUNTS.md).
-File cơ sở dữ liệu được bỏ qua bởi Git. Server hiện chưa đọc tài khoản để xử lý LOGIN.
+File cơ sở dữ liệu được bỏ qua bởi Git. Chạy seed trước khi mở server lần đầu.
 
 ## Chạy thử
 
@@ -94,19 +96,34 @@ Terminal thứ hai, khởi động client:
 Có thể mở thêm client bằng các terminal khác. Nhập từng lệnh và đợi phản hồi:
 
 ```text
-/ping
-/echo Xin chào!
-/help
-/quit
+/login alice
 ```
 
+Khi hiện `Password (input hidden):`, nhập mật khẩu demo `Chatapp123!`, rồi đợi
+RESPONSE của LOGIN. Mật khẩu không hiển thị khi gõ. Sau đó dùng:
+
+```text
+/online
+/ping
+/echo Xin chào!
+/logout
+```
+
+- `/login <username>`: nhập mật khẩu riêng và đăng nhập.
+- `/online`: xem các user khác đang online, sắp theo username.
+- `/logout`: đăng xuất và đóng client sau khi nhận phản hồi.
 - `/ping`: server phản hồi `pong: true`.
 - `/echo <text>`: server trả lại nội dung đã gửi.
 - `/help`: hiển thị các lệnh hiện có.
 - `/quit`: đóng client.
 
-Client còn có `/raw <JSON request>` để kiểm tra giao thức. Các thao tác đã đặc tả
-nhưng chưa triển khai, chẳng hạn `LOGIN`, hiện trả lỗi `NOT_IMPLEMENTED`.
+Mở thêm client và đăng nhập bằng `bob` để thấy cập nhật online/offline. Tài khoản
+đăng nhập ở nơi khác bị từ chối với `ALREADY_ONLINE`. Client hiện in JSON để dễ
+quan sát giao thức; các sự kiện online/offline tự xuất hiện khi có thay đổi.
+
+Client còn có `/raw <JSON request>` để kiểm tra giao thức. Các thao tác chat chưa
+triển khai hiện trả `NOT_IMPLEMENTED`. Khi đang chờ nhập mật khẩu, mọi dòng nhập
+được coi là mật khẩu; dùng Ctrl+C để hủy và thoát, terminal sẽ khôi phục echo.
 
 Địa chỉ và cổng mặc định là `127.0.0.1:5555`. Dùng Ctrl+C để dừng server;
 client đang kết nối sẽ thông báo mất kết nối và tự thoát.
@@ -119,14 +136,18 @@ Sau khi build:
 ctest --test-dir build --output-on-failure
 ```
 
-Bốn bộ kiểm thử gồm:
+Bảy bộ kiểm thử gồm:
 
+- `sessions`: vòng đời phiên, từ chối trùng tài khoản, bỏ qua kết quả của phiên cũ.
+- `auth_worker`: giới hạn 32 công việc, pipe thông báo và lỗi khởi động database.
 - `framing`: byte order, tách/gộp frame, Unicode, giới hạn độ dài và envelope JSON.
 - `tcp_integration`: 12 tình huống trên server/client thật, gồm dữ liệu lỗi,
   ngắt kết nối, TCP half-close, client đọc chậm và 20 client đồng thời.
 - `accounts`: hash/xác minh mật khẩu, salt riêng, giới hạn đầu vào và lưu trữ tài khoản.
 - `seed_users_integration`: 6 tình huống trên SQLite thật, gồm chạy lại, bổ sung tài
   khoản thiếu, rollback khi lỗi và kiểm tra tính toàn vẹn dữ liệu.
+- `authentication`: 11 tình huống đăng nhập/online/logout thực tế và kiểm tra nhập
+  ẩn mật khẩu bằng pseudo-terminal, kể cả khi Ctrl+C hoặc server ngắt.
 
 Script tích hợp tự khởi động server trên cổng khả dụng và dọn tiến trình sau khi
 chạy; không cần mở server thủ công hoặc cài gói Python bên ngoài.
@@ -150,3 +171,4 @@ chatapp/
 - [Đặc tả giao thức](docs/PROTOCOL.md): framing, request, response, event và mã lỗi.
 - [Hướng dẫn build và chạy](docs/BUILD.md): tham số, giới hạn I/O và cách kiểm thử.
 - [Tài khoản mẫu](docs/ACCOUNTS.md): công cụ seed, dữ liệu SQLite và password hash.
+- [Kế hoạch kiểm thử](docs/TEST_PLAN.md): bằng chứng nghiệm thu M1 và phần chưa thực hiện.

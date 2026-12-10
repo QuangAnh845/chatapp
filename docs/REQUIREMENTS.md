@@ -14,15 +14,16 @@ WSL2, trao đổi văn bản UTF-8 qua TCP socket POSIX bằng C++17.
 | Mốc | Nội dung | Trạng thái |
 |---|---|---|
 | M0 | Yêu cầu, đặc tả giao thức, bộ khung TCP có framing, PING/ECHO và kiểm thử | Có trong bộ mã hiện tại |
-| M1 | SQLite, tài khoản mẫu, xác thực, danh sách online | Đã có lưu trữ/hash/seed; chưa có đăng nhập và online |
+| M1 | SQLite, tài khoản mẫu, xác thực, danh sách online | Đã triển khai và kiểm thử tự động |
 | M2 | Mời chat riêng, gửi tin, kết thúc và chuyển người chat | Chưa triển khai |
 | M3 | Nhóm, lời mời, tham gia, rời và gửi tin nhóm | Chưa triển khai |
 | M4 | Heartbeat, kiểm thử đầy đủ, demo LAN và báo cáo | Chưa triển khai |
 
 PING/ECHO ở M0 dùng kiểm tra đường truyền; ECHO trả về chính client gửi,
 chưa phải chức năng chuyển tin giữa hai user. Đã có lớp lưu trữ SQLite,
-hash/xác minh mật khẩu bằng libsodium và công cụ tạo tài khoản mẫu. Chưa có
-worker xác thực, xử lý LOGIN qua mạng hay trạng thái nghiệp vụ trong server.
+hash/xác minh mật khẩu bằng libsodium, công cụ tạo tài khoản mẫu, worker xác thực,
+quản lý phiên, LOGIN/LOGOUT và danh sách/sự kiện online. Chat riêng, nhóm và heartbeat
+chưa được triển khai. Bằng chứng nghiệm thu M1: [TEST_PLAN.md](TEST_PLAN.md).
 
 ## 3. Công nghệ và tổ chức xử lý
 
@@ -147,7 +148,8 @@ Các timeout dùng đồng hồ monotonic:
 - Heartbeat ở M4: server PING sau mỗi 10 giây, đóng phiên nếu không có PONG hợp lệ
   trong 30 giây kể từ lần kiểm tra hợp lệ gần nhất.
 
-M0 đã có hai timeout I/O đầu; chưa có heartbeat, giới hạn đăng nhập hay giới hạn nhóm.
+Đã có hai timeout I/O đầu và giới hạn 32 công việc xác thực chưa được lấy kết quả;
+vượt giới hạn LOGIN trả LIMIT_EXCEEDED. Chưa có heartbeat hay giới hạn nhóm.
 Môi trường nghiệm thu là máy cục bộ/LAN. TLS không nằm trong phạm vi chính.
 
 ## 7. CLI sản phẩm cuối
@@ -174,8 +176,9 @@ Môi trường nghiệm thu là máy cục bộ/LAN. TLS không nằm trong ph�
 /quit
 ```
 
-CLI M0 chỉ có `/ping`, `/echo <text>`, `/raw <JSON>`, `/help`, `/quit`.
-M0 in thông điệp JSON để quan sát giao thức. Mutex chống các dòng chương trình
+CLI hiện có thêm `/login <username>`, `/logout`, `/online` bên cạnh các lệnh M0
+`/ping`, `/echo <text>`, `/raw <JSON>`, `/help`, `/quit`.
+Client in thông điệp JSON để quan sát giao thức. Mutex chống các dòng chương trình
 in chồng nhau; chưa có thư viện biên tập dòng nên thông báo vẫn có thể chen vào
 dòng người dùng đang gõ.
 

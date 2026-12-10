@@ -9,8 +9,9 @@
 - Hash/xác minh mật khẩu bằng Argon2id của libsodium.
 - Công cụ `seed_users` tạo 10 tài khoản mẫu.
 
-Server mạng chưa sử dụng lớp lưu trữ này. Gửi LOGIN vẫn nhận NOT_IMPLEMENTED;
-worker xác thực, quản lý phiên và danh sách online được triển khai ở các bước sau.
+Server đã sử dụng lớp lưu trữ này qua một worker xác thực. Client có `/login`,
+`/logout` và `/online`. Luồng mạng quản lý phiên và phát sự kiện online/offline;
+worker chỉ tra cứu và kiểm tra mật khẩu, không sửa trạng thái phiên hoặc ghi socket.
 
 ## 2. Khởi tạo dữ liệu
 
@@ -92,8 +93,13 @@ auto added = accounts.seed_demo_users();
 
 Constructor mở/tạo database và schema; không tự thêm tài khoản mẫu. Thư mục cha
 phải tồn tại khi dùng trực tiếp `AccountStore`; CLI seed lo việc tạo thư mục.
-Kết nối SQLite thuộc một luồng sử dụng. Khi làm worker xác thực, tạo và sử dụng
-`AccountStore` ngay trong worker đó; chưa chia sẻ đối tượng giữa các luồng.
+Kết nối SQLite thuộc một luồng sử dụng. `AuthWorker` tạo và sử dụng `AccountStore`
+ngay trong worker đó; không chia sẻ đối tượng giữa các luồng.
+
+Mỗi công việc có connection_id riêng, không dùng file descriptor làm danh tính.
+Kết quả về qua hàng đợi và pipe nonblocking; luồng mạng bỏ kết quả nếu phiên đã
+đóng. Tối đa 32 công việc gồm cả việc đang chạy và kết quả chưa được lấy. Khi quá
+tải LOGIN nhận LIMIT_EXCEEDED, không chặn vòng lặp mạng.
 
 ## 5. Bảo toàn dữ liệu và hash
 

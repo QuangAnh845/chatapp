@@ -171,7 +171,7 @@ bool handle_frame(Connection& connection, const std::string& frame, Runtime& run
         const bool planned = chat::is_planned_operation(type);
         response = chat::make_error(request["request_id"],
             planned ? "NOT_IMPLEMENTED" : "UNKNOWN_TYPE",
-            planned ? "operation is specified but not implemented in the transport milestone"
+            planned ? "operation is specified but not implemented yet"
                     : "unknown operation");
     }
     const auto serialized = response.dump();

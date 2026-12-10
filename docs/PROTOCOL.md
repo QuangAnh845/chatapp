@@ -6,12 +6,12 @@ Tài liệu này là hợp đồng giao tiếp cho sản phẩm cuối trong
 [REQUIREMENTS.md](REQUIREMENTS.md). Mỗi thao tác được đánh dấu theo mốc:
 
 - **M0, đã chạy:** kết nối, HELLO, client PING, ECHO, RESPONSE, ERROR và framing.
-- **M1, chưa làm:** LOGIN, LOGOUT, ONLINE_LIST và sự kiện online/offline.
+- **M1, đã chạy:** LOGIN, LOGOUT, ONLINE_LIST và sự kiện online/offline.
 - **M2, chưa làm:** yêu cầu chat riêng, chấp nhận/từ chối, tin riêng, kết thúc.
 - **M3, chưa làm:** nhóm, lời mời, thành viên và tin nhóm.
 - **M4, chưa làm:** server PING và client PONG cho heartbeat.
 
-Ở M0, thao tác đã được đặc tả nhưng chưa triển khai trả `NOT_IMPLEMENTED`.
+Thao tác đã được đặc tả nhưng chưa triển khai trả `NOT_IMPLEMENTED`.
 Tên không có trong đặc tả trả `UNKNOWN_TYPE`. Không có chuyển tin giữa hai client.
 
 ## 2. Tầng truyền và đóng khung
@@ -31,6 +31,8 @@ offset 4..  : đúng N byte JSON UTF-8, không có byte NUL hoặc newline kết
 - Header có N bằng 0 hoặc lớn hơn 65536: đóng kết nối ngay, không cố tìm lại biên.
 - EOF giữa frame: bỏ phần chưa đủ và đóng kết nối.
 - EOF sau frame đầy đủ: server được gửi hết phản hồi đã xếp hàng rồi đóng.
+- Nếu client đóng chiều gửi khi LOGIN còn đang xác thực, LOGIN bị hủy và kết quả
+  worker về sau bị bỏ qua. Chỉ phản hồi đã xếp hàng mới được gửi nốt.
 - JSON không hợp lệ, UTF-8 lỗi, số không biểu diễn được hoặc nesting sâu hơn 32
   theo độ sâu parser: trả INVALID_JSON; có thể tiếp tục frame kế tiếp.
 - Frame dở quá 15 giây hoặc hàng đợi không ghi tiến triển quá 30 giây: đóng kết nối.
@@ -80,7 +82,7 @@ Không tự retry request thay đổi trạng thái khi chưa biết kết quả
 
 Mỗi request hợp lệ nhận một RESPONSE hoặc ERROR, trừ khi kết nối bị đóng.
 RESPONSES cho cùng kết nối giữ thứ tự xử lý, nhưng sự kiện có thể xen giữa.
-LOGIN ở mốc sau có thể hoàn thành bất đồng bộ; luôn đối chiếu bằng request_id,
+LOGIN hoàn thành bất đồng bộ; luôn đối chiếu bằng request_id,
 không suy luận phản hồi của request nào dựa trên thứ tự đọc.
 
 Thành công chỉ xác nhận server chấp nhận thao tác, không xác nhận người nhận
@@ -96,7 +98,7 @@ server trả RESPONSE_TOO_LARGE thay vì phát frame quá giới hạn.
   "request_id": "req-2",
   "payload": {
     "code": "NOT_IMPLEMENTED",
-    "message": "operation is specified but not implemented in the transport milestone"
+    "message": "operation is specified but not implemented yet"
   }
 }
 ```
@@ -118,7 +120,7 @@ Client xử lý theo code, không phụ thuộc ngôn ngữ hoặc nội dung me
 
 Event không có request_id. event_id phân biệt sự kiện trong một kết nối, không
 phải offset để phát lại sau reconnect. HELLO luôn có event_id `hello`, một lần
-cho mỗi kết nối. Các event nghiệp vụ ở mốc sau dùng ID tăng dần do server cấp.
+cho mỗi kết nối. Các event nghiệp vụ dùng ID tăng dần do server cấp.
 
 ID user/group/chat/request/invite/message đều là chuỗi opaque. Client không
 phân tích prefix hoặc tự tạo ID nghiệp vụ. ID tạm thời chỉ có ý nghĩa trong một
@@ -137,9 +139,9 @@ Gửi ngay sau accept, trước các phản hồi khác:
   "event_id": "hello",
   "payload": {
     "server": "chatapp",
-    "stage": "transport",
+    "stage": "presence",
     "max_payload_bytes": 65536,
-    "implemented_operations": ["PING", "ECHO"]
+    "implemented_operations": ["PING", "ECHO", "LOGIN", "LOGOUT", "ONLINE_LIST"]
   }
 }
 ```
@@ -184,7 +186,7 @@ Group      = {group_id: string, name: string, owner_id: string, member_count: in
 
 | Request | Payload bắt buộc | Result | Lỗi nghiệp vụ chính |
 |---|---|---|---|
-| LOGIN | username, password | user: User; online_users: User[]; groups: Group[] | INVALID_CREDENTIALS, ALREADY_ONLINE, ALREADY_AUTHENTICATED, AUTH_IN_PROGRESS |
+| LOGIN | username, password | user: User; online_users: User[]; groups: Group[] | INVALID_CREDENTIALS, ALREADY_ONLINE, ALREADY_AUTHENTICATED, AUTH_IN_PROGRESS, LIMIT_EXCEEDED |
 | LOGOUT | `{}` | `{}` | UNAUTHENTICATED |
 | ONLINE_LIST | `{}` | users: User[] | UNAUTHENTICATED |
 
@@ -192,11 +194,15 @@ Group      = {group_id: string, name: string, owner_id: string, member_count: in
 - password: chuỗi 8..128 byte; không ghi log. Tài khoản tạo sẵn thỏa giới hạn này.
 - LOGIN chỉ được dùng trước xác thực; một lần xác thực đang chạy thì LOGIN tiếp
   theo trả AUTH_IN_PROGRESS. Thao tác nghiệp vụ lúc đó vẫn trả UNAUTHENTICATED.
+- Hàng đợi có tối đa 32 công việc chưa được lấy kết quả; đầy thì LOGIN trả
+  LIMIT_EXCEEDED và phiên vẫn được thử lại. PING/ECHO vẫn dùng được khi đang xác thực.
 - Login thành công xếp RESPONSE chứa snapshot trước các event mới của chính phiên đó.
 - online_users/users loại chính người yêu cầu. Danh sách sắp theo username.
 - Sai username và sai password cùng trả INVALID_CREDENTIALS.
 - Phiên thứ hai nhận ALREADY_ONLINE, không thay thế phiên thứ nhất.
 - LOGOUT xếp RESPONSE trước khi đóng, đồng thời dọn trạng thái đúng một lần.
+- M1 chưa có nhóm nên groups trong LOGIN luôn là `[]`. LOGOUT ngừng nhận lệnh mới;
+  các frame gửi sau LOGOUT trong cùng batch không được xử lý.
 
 | Event | Người nhận | Payload |
 |---|---|---|
@@ -349,12 +355,12 @@ tin được xử lý sau GROUP_LEAVE không được đưa vào hàng đợi đ
 | REQUEST_EXPIRED | Yêu cầu/lời mời đã quá hạn | M2/M3 |
 | ALREADY_MEMBER | Người được mời đã là thành viên | M3 |
 | ALREADY_INVITED | Đã có lời mời chờ cho nhóm/người nhận | M3 |
-| LIMIT_EXCEEDED | Đạt giới hạn nhóm/thành viên/lời mời | M3 |
+| LIMIT_EXCEEDED | Đạt giới hạn hàng đợi xác thực hoặc nhóm/thành viên/lời mời | M1/M3 |
 | INTERNAL_ERROR | Lỗi xử lý nội bộ; không trả chi tiết nhạy cảm | M1 trở đi |
 
 Ở các mốc nghiệp vụ, kiểm tra theo thứ tự: parse → envelope → tên thao tác →
 đã triển khai → xác thực → tham số → quyền/trạng thái → xử lý.
-M0 chưa xác thực nên LOGIN hiện trả NOT_IMPLEMENTED, không phải INVALID_CREDENTIALS.
+M1 đã xác thực LOGIN; các thao tác chat của M2/M3 vẫn trả NOT_IMPLEMENTED.
 
 ## 9. Tình huống đồng thời và kết nối lại
 
