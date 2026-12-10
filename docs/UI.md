@@ -4,7 +4,7 @@
 
 Giao diện React mở trong trình duyệt, tham khảo cách bố trí sidebar, danh sách
 người dùng và khung nội dung của Messenger/Zalo. Tông sáng, xanh dương; nút và
-thanh chọn dùng Liquid Glass UI. Bố cục tự đổi sang danh sách/khung nội dung
+thanh chọn và nút biểu tượng dùng Liquid Glass UI. Bố cục tự đổi sang danh sách/khung nội dung
 riêng trên màn hình nhỏ.
 
 Chức năng hiện hoạt động:
@@ -126,6 +126,7 @@ nghiệm thu chat riêng, nhóm, heartbeat hoặc demo hai máy.
 
 ```text
 ui/src/App.tsx                Màn hình đăng nhập và workspace
+ui/src/components/glass-icon-button.tsx Nút biểu tượng dùng chung: kính, hover/nhấn, active/disabled
 ui/src/index.css              Bố cục và phong cách giao diện
 ui/src/hooks/use-chat.ts      Trạng thái user, online và ghi chú
 ui/src/lib/connection.ts      WebSocket, request_id và timeout

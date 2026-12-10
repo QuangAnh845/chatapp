@@ -23,6 +23,8 @@ test('real login, live online/offline, session notes, search and logout', async 
   await login(bob, 'bob')
   const bobRow = page.getByRole('button', { name: 'Bob Đang online' })
   await expect(bobRow).toBeVisible()
+  await page.getByRole('button', { name: 'Cập nhật danh sách online', exact: true }).click()
+  await expect(bobRow).toBeVisible()
   await page.getByLabel('Nội dung ghi chú').fill('Ý tưởng cho bài tập lớn: làm từng bước, kiểm tra thật kỹ. ✨')
   await page.getByRole('button', { name: 'Gửi ghi chú', exact: true }).click()
   await expect(page.getByLabel('Đã nhận lại ghi chú')).toHaveCount(1)
@@ -77,6 +79,9 @@ test('mobile layout, note suggestions, emoji and keyboard send', async ({ page }
   await page.getByRole('button', { name: 'Quay lại danh sách', exact: true }).click()
   await page.getByRole('button', { name: 'Nhóm chat', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Cùng nhau, sắp thôi.' })).toBeVisible()
+  await page.getByRole('button', { name: 'Tài khoản của tôi', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Đăng nhập', exact: true })).toBeVisible()
 })
 
 test('lost connection returns to login and clears session notes', async ({ page }) => {
