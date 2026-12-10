@@ -9,3 +9,10 @@ __pycache__/
 *.sqlite3-shm
 *.sqlite3-wal
 *.sqlite3-journal
+node_modules/
+/ui/dist/
+/ui/test-results/
+/ui/playwright-report/
+/ui/artifacts/
+/ui/.env.local
+*.tsbuildinfo

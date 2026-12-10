@@ -1,7 +1,8 @@
 # chatapp
 
 Ứng dụng chat client–server bằng C++17, phục vụ bài tập lớn môn Lập trình mạng.
-Project sử dụng TCP socket POSIX trên Linux/Ubuntu WSL2, với giao diện terminal.
+Project sử dụng TCP socket POSIX trên Linux/Ubuntu WSL2, có client terminal
+và giao diện React mở trong trình duyệt.
 
 ## Trạng thái hiện tại
 
@@ -23,6 +24,8 @@ online và các sự kiện khi người khác đăng nhập/đăng xuất hoặ
 - Xác thực qua worker riêng, hàng đợi giới hạn và pipe đánh thức vòng lặp mạng.
 - `/login` với mật khẩu nhập ẩn, `/logout`, một phiên cho mỗi tài khoản.
 - `/online`, snapshot sau login và sự kiện `USER_ONLINE`/`USER_OFFLINE`.
+- Giao diện sáng tham khảo Messenger/Zalo, nút Liquid Glass, hỗ trợ màn hình nhỏ.
+- GUI đăng nhập/online/logout qua server C++ thật; ghi chú cá nhân trong phiên.
 
 Chức năng sẽ triển khai tiếp:
 
@@ -44,6 +47,8 @@ heartbeat chưa được triển khai.**
 | Đa luồng | Thread nhận ở client, worker xác thực ở server |
 | Dữ liệu truyền | JSON UTF-8, nlohmann/json |
 | Tài khoản | SQLite, libsodium/Argon2id |
+| Giao diện | React 19, TypeScript, Tailwind CSS 4, Liquid Glass UI |
+| Kết nối GUI | Node.js WebSocket–TCP bridge, Vite |
 | Build và kiểm thử | CMake, CTest, Python standard library |
 
 ## Cài đặt và build
@@ -79,7 +84,29 @@ tài khoản còn thiếu, không thay đổi ID hoặc mật khẩu của tài 
 Xem danh sách tài khoản và mật khẩu demo tại [ACCOUNTS.md](docs/ACCOUNTS.md).
 File cơ sở dữ liệu được bỏ qua bởi Git. Chạy seed trước khi mở server lần đầu.
 
-## Chạy thử
+## Chạy giao diện
+
+Khởi động server C++ từ thư mục gốc, sau khi build và seed như trên:
+
+```bash
+./build/chat_server 127.0.0.1 5555
+```
+
+Ở terminal Ubuntu khác, từ thư mục gốc repo:
+
+```bash
+cd ui
+npm ci
+npm run build
+npm start
+```
+
+Yêu cầu Node.js >= 22.12. Mở **http://localhost:5173**, đăng nhập `alice` với
+mật khẩu demo `Chatapp123!`. Mở thêm cửa sổ bằng `bob` để thấy online/offline.
+Ghi chú chỉ giữ trong phiên hiện tại; chat riêng và nhóm được đánh dấu chưa hỗ trợ.
+Xem [hướng dẫn giao diện](docs/UI.md) để chạy dev, đổi cổng và kiểm thử trình duyệt.
+
+## Chạy client terminal
 
 Terminal thứ nhất, khởi động server:
 
@@ -161,6 +188,7 @@ chatapp/
 ├── server/          # Server poll/nonblocking
 ├── client/          # Client terminal và thread nhận dữ liệu
 ├── tools/           # Công cụ tạo tài khoản mẫu
+├── ui/              # React UI, WebSocket–TCP bridge và browser tests
 ├── tests/           # Kiểm thử C++ và Python
 └── docs/            # Yêu cầu, đặc tả và hướng dẫn chi tiết
 ```
@@ -172,3 +200,4 @@ chatapp/
 - [Hướng dẫn build và chạy](docs/BUILD.md): tham số, giới hạn I/O và cách kiểm thử.
 - [Tài khoản mẫu](docs/ACCOUNTS.md): công cụ seed, dữ liệu SQLite và password hash.
 - [Kế hoạch kiểm thử](docs/TEST_PLAN.md): bằng chứng nghiệm thu M1 và phần chưa thực hiện.
+- [Giao diện](docs/UI.md): cách chạy, tính năng hiện có và kiểm thử GUI.
