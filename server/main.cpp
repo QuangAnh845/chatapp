@@ -1,0 +1,259 @@
+#include "common/framing.hpp"
+#include "common/protocol.hpp"
+#include "common/socket.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <deque>
+#include <iostream>
+#include <map>
+#include <optional>
+#include <poll.h>
+#include <stdexcept>
+#include <sys/socket.h>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+constexpr std::size_t kMaxConnections = 64;
+constexpr std::size_t kMaxQueuedBytes = 1024 * 1024;
+constexpr std::size_t kIoBudget = 64 * 1024;
+volatile std::sig_atomic_t stop_requested = 0;
+
+void request_stop(int) { stop_requested = 1; }
+
+struct Connection {
+    explicit Connection(chat::UniqueFd fd) : socket(std::move(fd)) {}
+    chat::UniqueFd socket;
+    chat::FrameDecoder decoder;
+    std::deque<std::string> outgoing;
+    std::size_t send_offset = 0;
+    std::size_t queued_bytes = 0;
+    bool read_closed = false;
+    std::optional<Clock::time_point> incomplete_since;
+    Clock::time_point last_write = Clock::now();
+};
+
+bool enqueue(Connection& connection, const chat::Json& message) {
+    auto frame = chat::encode_frame(message.dump());
+    if (frame.size() > kMaxQueuedBytes - connection.queued_bytes) {
+        return false;
+    }
+    if (connection.outgoing.empty()) {
+        connection.last_write = Clock::now();
+    }
+    connection.queued_bytes += frame.size();
+    connection.outgoing.push_back(std::move(frame));
+    return true;
+}
+
+bool handle_frame(Connection& connection, const std::string& frame) {
+    chat::Json request;
+    try {
+        request = chat::parse_json(frame);
+    } catch (const std::invalid_argument&) {
+        return enqueue(connection, chat::make_error(nullptr, "INVALID_JSON",
+            "invalid JSON, UTF-8, number or nesting depth"));
+    }
+    const auto invalid = chat::validate_request(request);
+    if (!invalid.empty()) {
+        return enqueue(connection, chat::make_error(chat::request_id_of(request), "INVALID_REQUEST", invalid));
+    }
+
+    const auto type = request["type"].get<std::string>();
+    chat::Json response;
+    if (type == "PING") {
+        response = chat::make_response(request, {{"pong", true}});
+    } else if (type == "ECHO") {
+        response = chat::make_response(request, request["payload"]);
+    } else {
+        const bool planned = chat::is_planned_operation(type);
+        response = chat::make_error(request["request_id"],
+            planned ? "NOT_IMPLEMENTED" : "UNKNOWN_TYPE",
+            planned ? "operation is specified but not implemented in the transport milestone"
+                    : "unknown operation");
+    }
+    const auto serialized = response.dump();
+    if (serialized.size() > chat::kMaxPayloadBytes) {
+        response = chat::make_error(request["request_id"], "RESPONSE_TOO_LARGE",
+                                    "response exceeds 65536 bytes");
+    } else {
+        try {
+            // ECHO's response envelope adds one nesting level to the result.
+            // Never produce an envelope that a conforming client must reject.
+            chat::parse_json(serialized);
+        } catch (const std::invalid_argument&) {
+            response = chat::make_error(request["request_id"], "INVALID_REQUEST",
+                                       "ECHO payload is too deeply nested for the response envelope");
+        }
+    }
+    return enqueue(connection, response);
+}
+
+bool receive_ready(Connection& connection) {
+    std::array<char, 8192> buffer{};
+    std::size_t received_this_round = 0;
+    while (received_this_round < kIoBudget) {
+        const auto received = ::recv(connection.socket.get(), buffer.data(), buffer.size(), 0);
+        if (received > 0) {
+            received_this_round += static_cast<std::size_t>(received);
+            try {
+                for (const auto& frame : connection.decoder.feed(buffer.data(), received)) {
+                    if (!handle_frame(connection, frame)) {
+                        return false;
+                    }
+                }
+            } catch (const std::length_error&) {
+                return false;
+            }
+            if (connection.decoder.has_pending()) {
+                if (!connection.incomplete_since) {
+                    connection.incomplete_since = Clock::now();
+                }
+            } else {
+                connection.incomplete_since.reset();
+            }
+        } else if (received == 0) {
+            // A FIN after complete requests still permits flushing their responses.
+            connection.read_closed = true;
+            return !connection.decoder.has_pending();
+        } else if (errno == EINTR) {
+            continue;
+        } else {
+            return errno == EAGAIN || errno == EWOULDBLOCK;
+        }
+    }
+    return true;
+}
+
+bool send_ready(Connection& connection) {
+    std::size_t sent_this_round = 0;
+    while (!connection.outgoing.empty() && sent_this_round < kIoBudget) {
+        const auto& frame = connection.outgoing.front();
+        const auto count = std::min(frame.size() - connection.send_offset, kIoBudget - sent_this_round);
+        const auto sent = ::send(connection.socket.get(), frame.data() + connection.send_offset,
+                                 count, MSG_NOSIGNAL);
+        if (sent > 0) {
+            const auto bytes = static_cast<std::size_t>(sent);
+            connection.send_offset += bytes;
+            connection.queued_bytes -= bytes;
+            sent_this_round += bytes;
+            connection.last_write = Clock::now();
+            if (connection.send_offset == frame.size()) {
+                connection.outgoing.pop_front();
+                connection.send_offset = 0;
+            }
+        } else if (sent < 0 && errno == EINTR) {
+            continue;
+        } else {
+            return sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
+        }
+    }
+    return true;
+}
+
+void accept_ready(int listener, std::map<int, Connection>& connections) {
+    for (int accepted = 0; accepted < 16; ++accepted) {
+        chat::UniqueFd socket(::accept4(listener, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC));
+        if (socket.get() < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            if (errno != EAGAIN && errno != EWOULDBLOCK) {
+                std::cerr << "accept failed, errno=" << errno << '\n';
+            }
+            break;
+        }
+        if (connections.size() >= kMaxConnections) {
+            // Reject excess connections without creating an unbounded queue.
+            continue;
+        }
+        const int fd = socket.get();
+        auto inserted = connections.emplace(fd, Connection(std::move(socket)));
+        enqueue(inserted.first->second, chat::make_hello());
+        std::cerr << "connected fd=" << fd << " active=" << connections.size() << '\n';
+    }
+}
+
+void run(int listener) {
+    std::map<int, Connection> connections;
+    while (!stop_requested) {
+        std::vector<pollfd> watched{{listener, POLLIN, 0}};
+        for (const auto& [fd, connection] : connections) {
+            short events = connection.read_closed ? 0 : POLLIN;
+            if (!connection.outgoing.empty()) {
+                events = static_cast<short>(events | POLLOUT);
+            }
+            watched.push_back({fd, events, 0});
+        }
+        const int ready = ::poll(watched.data(), watched.size(), 200);
+        if (ready < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            throw std::runtime_error("poll failed");
+        }
+        if (watched.front().revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            throw std::runtime_error("listener failed");
+        }
+        if (watched.front().revents & POLLIN) {
+            accept_ready(listener, connections);
+        }
+        for (std::size_t i = 1; i < watched.size(); ++i) {
+            const auto fd = watched[i].fd;
+            const auto events = watched[i].revents;
+            auto& connection = connections.at(fd);
+            bool alive = !(events & (POLLERR | POLLNVAL));
+            if (alive && !connection.read_closed && (events & (POLLIN | POLLHUP))) {
+                alive = receive_ready(connection);
+            }
+            if (alive && (events & POLLOUT)) {
+                alive = send_ready(connection);
+            }
+            const auto now = Clock::now();
+            if (connection.incomplete_since && now - *connection.incomplete_since > std::chrono::seconds(15)) {
+                alive = false;
+            }
+            if (!connection.outgoing.empty() && now - connection.last_write > std::chrono::seconds(30)) {
+                alive = false;
+            }
+            if (!alive || (connection.read_closed && connection.outgoing.empty())) {
+                connections.erase(fd);
+                std::cerr << "disconnected fd=" << fd << " active=" << connections.size() << '\n';
+            }
+        }
+    }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    try {
+        if (argc == 2 && std::string(argv[1]) == "--help") {
+            std::cout << "Usage: chat_server [IPv4 bind address] [port]\n"
+                         "Defaults: 127.0.0.1 5555. Port 0 selects an available port.\n";
+            return 0;
+        }
+        if (argc > 3) {
+            throw std::invalid_argument("usage: chat_server [IPv4 bind address] [port]");
+        }
+        const std::string host = argc > 1 ? argv[1] : "127.0.0.1";
+        const int port = argc > 2 ? chat::parse_port(argv[2], true) : 5555;
+        std::signal(SIGINT, request_stop);
+        std::signal(SIGTERM, request_stop);
+        int bound_port = 0;
+        auto listener = chat::make_listener(host, port, bound_port);
+        std::cout << "LISTENING " << host << ' ' << bound_port << std::endl;
+        run(listener.get());
+        std::cerr << "server stopped\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << "server: " << error.what() << '\n';
+        return 1;
+    }
+}
