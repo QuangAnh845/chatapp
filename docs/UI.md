@@ -51,7 +51,13 @@ giới hạn theo byte; bấm **Xem tin nhắn cũ hơn** để tải tiếp. D�
 Server tự thêm bảng lịch sử khi khởi động, giữ nguyên tài khoản hiện có.
 Xem [HISTORY.md](HISTORY.md). Tin từ các phiên trước khi triển khai lưu trữ không
 thể khôi phục; ghi chú cá nhân vẫn chỉ giữ trong phiên.
-Chat nhóm chưa được triển khai.
+Chat nhóm: chọn **Nhóm chat → Tạo nhóm mới**, đặt tên rồi mở **Thông tin nhóm**
+để xem thành viên, mời bạn bè (cả offline) và rời nhóm. Người được mời nhận banner,
+chọn **Tham gia nhóm** hoặc **Từ chối**. Lời mời giữ qua logout/restart, không hết
+hạn 60 giây. Thành viên đọc được toàn bộ lịch sử nhóm, kể cả tin trước khi tham gia.
+Tab **Tất cả** chứa cả nhóm và bạn bè, sắp chung theo tin mới nhất. Tin nhóm có tên
+người gửi; preview thêm “Bạn: ” hoặc tên người gửi, in đậm tin nhận chưa đọc.
+Xem [GROUPS.md](GROUPS.md) về chuyển trưởng nhóm và xóa nhóm khi người cuối rời.
 
 ## 2. Kiến trúc
 
@@ -142,7 +148,7 @@ Trên Ubuntu thiếu thư viện chạy Chromium, cài một lần bằng
 
 - Node test: 6 tình huống framing và bridge, gồm UTF-8, dữ liệu chia nhỏ/gộp,
   socket riêng mỗi tab, đóng tab giải phóng TCP, từ chối origin khác và frame lỗi.
-- Playwright: 14 tình huống GUI với server C++ và SQLite thật. Kiểm tra đăng nhập,
+- Playwright: 17 tình huống GUI với server C++ và SQLite thật. Kiểm tra đăng nhập,
   hai user online/offline, ghi chú, tìm kiếm, logout, lỗi mật khẩu, phiên trùng,
   mobile, emoji, mất kết nối, giới hạn byte UTF-8 và HTML hiển thị như văn bản.
   Tab đang chọn được kiểm tra độ tương phản khi hệ điều hành dùng chế độ tối/sáng.
@@ -159,7 +165,9 @@ Trên Ubuntu thiếu thư viện chạy Chromium, cài một lần bằng
 - Ảnh chụp desktop/mobile nằm trong `ui/artifacts/`, được Git bỏ qua.
 
 Các bài CTest C++ vẫn chạy riêng theo BUILD.md, gồm nghiệp vụ và TCP/CLI chat riêng.
-Kiểm thử này chưa nghiệm thu nhóm, heartbeat hoặc demo hai máy.
+Ba bài nhóm bổ sung kiểm tra tạo nhóm ba người, mời offline, đọc lịch sử qua
+đăng nhập lại, chưa đọc, thứ tự chung với tin riêng, chuyển trưởng nhóm, xóa nhóm
+và bản nháp/mobile. Heartbeat và demo hai máy chưa nghiệm thu.
 
 ## 6. Thành phần
 
@@ -168,6 +176,8 @@ ui/src/App.tsx                Màn hình đăng nhập và workspace
 ui/src/components/glass-icon-button.tsx Nút biểu tượng dùng chung: kính, hover/nhấn, active/disabled
 ui/src/index.css              Bố cục và phong cách giao diện
 ui/src/hooks/use-chat.ts      User, online, bạn bè/yêu cầu, tìm username, ghi chú và lịch sử
+ui/src/hooks/use-groups.ts    Nhóm, lời mời, thành viên, lịch sử và trạng thái đọc nhóm
+ui/src/components/group-dialog.tsx Tạo nhóm, quản lý thành viên/lời mời và rời nhóm
 ui/src/lib/connection.ts      WebSocket, request_id và timeout
 ui/src/components/liquid-glass/ Thành phần gốc được cài từ Liquid Glass UI
 ui/bridge/                    HTTP static server, WebSocket–TCP, framing

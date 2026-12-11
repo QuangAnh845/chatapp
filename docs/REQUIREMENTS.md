@@ -17,14 +17,14 @@ theo yêu cầu giao diện; GUI dùng chung cơ chế xác thực và online c�
 | M0 | Yêu cầu, đặc tả giao thức, bộ khung TCP có framing, PING/ECHO và kiểm thử | Có trong bộ mã hiện tại |
 | M1 | SQLite, tài khoản mẫu, xác thực, danh sách online | Đã triển khai và kiểm thử tự động |
 | M2 | Tìm username, kết bạn, nhắn riêng online/offline và lịch sử | Đã triển khai và kiểm thử TCP/CLI/GUI |
-| M3 | Nhóm, lời mời, tham gia, rời và gửi tin nhóm | Chưa triển khai |
+| M3 | Nhóm, lời mời, tham gia, rời và gửi tin nhóm | Đã triển khai, lưu SQLite và kiểm thử TCP/GUI |
 | M4 | Heartbeat, kiểm thử đầy đủ, demo LAN và báo cáo | Chưa triển khai |
 
 PING/ECHO ở M0 dùng kiểm tra đường truyền; ECHO trả về chính client gửi,
 chưa phải chức năng chuyển tin giữa hai user. Đã có lớp lưu trữ SQLite,
 hash/xác minh mật khẩu bằng libsodium, công cụ tạo tài khoản mẫu, worker xác thực,
 quản lý phiên, LOGIN/LOGOUT, danh sách/sự kiện online, kết bạn và tin riêng online/offline trên terminal/GUI.
-Nhóm và heartbeat chưa được triển khai. Bằng chứng nghiệm thu M1/M2: [TEST_PLAN.md](TEST_PLAN.md).
+Đã có chat nhóm; heartbeat chưa triển khai. Bằng chứng nghiệm thu M1/M2/M3: [TEST_PLAN.md](TEST_PLAN.md).
 
 ## 3. Công nghệ và tổ chức xử lý
 
@@ -41,10 +41,10 @@ Nhóm và heartbeat chưa được triển khai. Bằng chứng nghiệm thu M1/
 | Giao diện | Terminal và React 19/Tailwind CSS 4/Liquid Glass qua bridge cục bộ |
 | Kiểm thử | CTest, C++ và Python standard library |
 
-Luồng mạng server là nơi duy nhất sửa trạng thái online, chat riêng và nhóm,
-đồng thời là nơi duy nhất đọc/ghi socket client. Worker xác thực không sở hữu
-socket, không sửa trạng thái nghiệp vụ. Khi trả kết quả phải kiểm tra mã phiên
-kết nối để tránh áp dụng kết quả cho file descriptor đã được tái sử dụng.
+Luồng mạng server giữ trạng thái online và là nơi duy nhất đọc/ghi socket client.
+Worker lưu trữ tuần tự hóa quan hệ, tin riêng và nhóm trong SQLite; worker xác thực
+kiểm tra mật khẩu. Cả hai worker không sở hữu socket. Khi trả kết quả phải kiểm tra
+mã phiên kết nối để tránh áp dụng kết quả cho file descriptor đã được tái sử dụng.
 
 Không dùng fork trong phương án chính. Nếu môn học bắt buộc fork hoặc một API
 cụ thể khác, phải xác nhận ràng buộc đó trước khi triển khai M1.
@@ -62,7 +62,7 @@ cụ thể khác, phải xác nhận ràng buộc đó trước khi triển khai
 | FR-07 | Thông báo mất kết nối | Cập nhật online/offline khi logout/FIN/reset; vẫn được gửi tin cho bạn offline |
 | FR-08 | Chuyển người chat | Chọn bạn khác mà không kết thúc chat, bản nháp và tin riêng không bị lẫn |
 | FR-09 | Tạo nhóm | Người tạo trở thành thành viên và chủ nhóm; có group_id do server cấp |
-| FR-10 | Mời vào nhóm | Thành viên mời user online; chỉ người nhận được chấp nhận/từ chối |
+| FR-10 | Mời vào nhóm | Thành viên mời bạn bè online/offline; chỉ người nhận được chấp nhận/từ chối |
 | FR-11 | Tham gia nhóm | Chấp nhận lời mời hợp lệ thêm đúng một thành viên; mời không đồng nghĩa tự động thêm |
 | FR-12 | Rời nhóm | Người rời không nhận tin mới được xử lý sau thao tác rời; người còn lại được thông báo |
 | FR-13 | Gửi tin nhóm | Chỉ thành viên gửi được; tin được chuyển tới các thành viên đang online, gồm người gửi |
@@ -80,7 +80,8 @@ cụ thể khác, phải xác nhận ràng buộc đó trước khi triển khai
 - Logout cập nhật offline và đóng socket sau khi xếp phản hồi cuối; giữ quan hệ
   bạn bè, yêu cầu kết bạn và tin nhắn đã lưu.
 - Đăng nhập lại nhận trạng thái online, tải danh sách bạn bè/yêu cầu và đọc lịch sử.
-  Không replay sự kiện cũ. Danh sách nhóm hiện là [] cho đến khi triển khai M3.
+  Không replay sự kiện cũ. GUI tải nhóm/lời mời qua GROUP_LIST/GROUP_INVITES;
+  trường groups trong phản hồi LOGIN vẫn là [] để giữ tương thích.
 
 ### 5.2. Bạn bè và chat riêng
 
@@ -97,19 +98,22 @@ cụ thể khác, phải xác nhận ràng buộc đó trước khi triển khai
 
 ### 5.3. Nhóm và lời mời
 
-- Thành viên bất kỳ được mời user online; chưa có chức năng duyệt đơn/kick user.
+- Thành viên bất kỳ được mời bạn bè online/offline; chưa có chức năng duyệt đơn/kick user.
 - Không tự tham gia nhóm khi chưa được mời; không được tự nhận lời mời của người khác.
-- Lời mời có hạn 60 giây, bị hủy nếu một bên offline, người mời rời nhóm,
-  người nhận đã trở thành thành viên hoặc nhóm bị xóa.
+- Lời mời lưu SQLite, không tự hết hạn hoặc bị hủy khi offline; bị đóng sau
+  accept/reject, khi người mời rời hoặc nhóm bị xóa. Quy tắc này thay cho bản dự kiến 60 giây.
 - Một cặp (group_id, người nhận) chỉ có một lời mời đang chờ.
 - Offline vẫn giữ thành viên và quyền chủ nhóm; rời nhóm mới xóa tư cách thành viên.
 - Chủ nhóm rời: chuyển cho thành viên còn lại có thứ tự tham gia sớm nhất,
   kể cả thành viên đó đang offline.
 - Rời nhóm không thể thu hồi tin đã nằm trong hàng đợi gửi trước đó.
+- Thành viên hiện tại đọc được toàn bộ lịch sử, gồm tin trước khi tham gia.
+  Người đã rời không đọc/gửi được; người cuối cùng rời xóa nhóm và lịch sử của nhóm.
 
 ### 5.4. Tồn tại và bảo đảm tin nhắn
 
-- SQLite lưu tài khoản, quan hệ bạn bè, yêu cầu kết bạn, tin riêng và cursor đọc từng người.
+- SQLite lưu tài khoản, bạn bè, yêu cầu kết bạn, nhóm/thành viên/lời mời,
+  tin riêng/tin nhóm và cursor đọc từng người.
 - CHAT_HISTORY đọc đúng cặp reader/peer, reader lấy từ phiên đã xác thực.
 - PRIVATE_MESSAGE chỉ được gửi giữa bạn bè và chỉ báo thành công sau commit.
   Tick không có nghĩa người nhận đã đọc. Không có read receipt trong phạm vi này.
@@ -117,7 +121,7 @@ cụ thể khác, phải xác nhận ràng buộc đó trước khi triển khai
   nhận chưa đọc. Cursor được tăng khi tin mới nhất hiển thị trong hội thoại đang
   xem, không tự tăng khi tải nền hay chỉ xem danh sách. Cursor không gửi cho peer.
 - Người offline đọc lịch sử khi login; không replay sự kiện hoặc tự retry lệnh ghi.
-- Nhóm/lời mời nhóm là phần M3 tương lai. Ghi chú ECHO chỉ nằm trong phiên GUI.
+- Tin nhóm chỉ báo thành công sau commit. Ghi chú ECHO chỉ nằm trong phiên GUI.
 
 ## 6. Giới hạn và yêu cầu phi chức năng
 
@@ -134,8 +138,9 @@ cụ thể khác, phải xác nhận ràng buộc đó trước khi triển khai
 | NFR-09 | Log kết nối/lỗi, không log mật khẩu hoặc toàn bộ request LOGIN |
 | NFR-10 | Build với cảnh báo compiler; các bài kiểm thử chạy được bằng CTest |
 
-Các giới hạn nghiệp vụ khi triển khai: tối đa 128 nhóm/server, 16 nhóm/user,
-20 thành viên/nhóm, 32 lời mời nhóm đang chờ cho một người nhận. Các giới hạn
+Các giới hạn nghiệp vụ: tối đa 128 nhóm/server, 16 nhóm/user,
+20 thành viên/nhóm. Đếm hợp các lời mời pending của nhóm hoặc người nhận,
+đạt 32 thì từ chối mời mới; mỗi nhóm và mỗi người nhận có tối đa 32 pending. Các giới hạn
 này giúp danh sách và sự kiện nằm trong kích thước frame đã chọn.
 
 Các timeout dùng đồng hồ monotonic:
@@ -146,7 +151,7 @@ Các timeout dùng đồng hồ monotonic:
   trong 30 giây kể từ lần kiểm tra hợp lệ gần nhất.
 
 Đã có hai timeout I/O đầu và giới hạn 32 công việc xác thực chưa được lấy kết quả;
-vượt giới hạn LOGIN trả LIMIT_EXCEEDED. Chưa có heartbeat hay giới hạn nhóm.
+vượt giới hạn LOGIN trả LIMIT_EXCEEDED. Đã có giới hạn nhóm; chưa có heartbeat.
 Môi trường nghiệm thu là máy cục bộ/LAN. TLS không nằm trong phạm vi chính.
 
 ## 7. CLI đã triển khai

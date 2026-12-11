@@ -1,4 +1,4 @@
-# Build, chạy và kiểm thử M1/M2
+# Build, chạy và kiểm thử M1/M2/M3
 
 ## 1. Mốc hiện tại
 
@@ -7,7 +7,9 @@ SQLite/libsodium, xác thực qua worker, quản lý phiên và danh sách onlin
 Các thao tác chạy được: PING, ECHO, LOGIN, LOGOUT, ONLINE_LIST,
 USER_SEARCH, FRIEND_REQUEST, FRIEND_RESPOND, FRIEND_REQUESTS, FRIEND_LIST, PRIVATE_MESSAGE,
 CHAT_LIST, CHAT_HISTORY và CHAT_MARK_READ.
-Nhóm và heartbeat chưa triển khai. ECHO chỉ trả về chính người gửi.
+M3 có GROUP_CREATE/LIST/MEMBERS/INVITE/INVITES/INVITE_ACCEPT/INVITE_REJECT/LEAVE/MESSAGE/HISTORY/MARK_READ.
+Nhóm, lời mời, lịch sử và trạng thái đọc lưu SQLite. Heartbeat chưa triển khai.
+ECHO chỉ trả về chính người gửi. Hướng dẫn nhóm ở [GROUPS.md](GROUPS.md).
 Ngoài client terminal, có giao diện React dùng chung server C++; xem [UI.md](UI.md).
 
 Yêu cầu sản phẩm: [REQUIREMENTS.md](REQUIREMENTS.md).
@@ -117,7 +119,7 @@ rồi dùng:
 ```
 
 `/ping` nhận RESPONSE có `pong: true`; `/echo` nhận lại nội dung.
-LOGIN nhận user, online_users (loại chính mình) và groups `[]` ở M1. Mở client
+LOGIN nhận user, online_users (loại chính mình) và groups `[]`; dùng `/groups` để tải nhóm. Mở client
 khác, đăng nhập `bob` bằng cùng mật khẩu demo để thấy USER_ONLINE. Khi bob dùng
 `/logout` hoặc `/quit`, alice nhận USER_OFFLINE. `/online` luôn trả snapshot mới.
 

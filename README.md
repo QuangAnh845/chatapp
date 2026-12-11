@@ -7,7 +7,7 @@ và giao diện React mở trong trình duyệt.
 ## Trạng thái hiện tại
 
 Project đã hoàn thành **M0: bộ khung TCP**, **M1: đăng nhập, quản lý phiên,
-danh sách online** và **M2: chat riêng**. Client terminal và GUI dùng chung
+danh sách online**, **M2: chat riêng** và **M3: chat nhóm**. Client terminal và GUI dùng chung
 server C++, tài khoản SQLite và giao thức chat.
 
 Đã triển khai:
@@ -35,13 +35,16 @@ server C++, tài khoản SQLite và giao thức chat.
 - Tin nhắn riêng lưu SQLite ở server; xem lại sau reload, logout, restart server
   hoặc trên trình duyệt khác. Có nút tải thêm tin cũ và kiểm tra quyền từng tài khoản.
 
+- Tạo nhóm, mời bạn bè online/offline, chấp nhận/từ chối, xem thành viên và rời nhóm.
+- Tin nhóm và lịch sử lưu SQLite; preview/chưa đọc và thứ tự chung với tin riêng.
+- Chủ nhóm rời tự chuyển quyền cho thành viên tham gia sớm nhất còn lại.
+
 Chức năng sẽ triển khai tiếp:
 
-- Tạo nhóm, mời, tham gia, rời nhóm và gửi tin nhóm.
 - Heartbeat để phát hiện mất mạng, demo LAN và kiểm thử tải đầy đủ.
 
-**Tin nhắn riêng được xác nhận sau khi lưu SQLite thành công. Chat nhóm và
-heartbeat chưa được triển khai.** Ghi chú ECHO vẫn chỉ giữ trong phiên hiện tại.
+**Tin nhắn riêng và nhóm được xác nhận sau khi lưu SQLite thành công.**
+Heartbeat chưa triển khai. Ghi chú ECHO vẫn chỉ giữ trong phiên hiện tại.
 
 ## Công nghệ
 
@@ -112,6 +115,10 @@ Yêu cầu Node.js >= 22.12. Mở **http://localhost:5173**, đăng nhập `alic
 mật khẩu demo `Chatapp123!`. Bấm **Tìm bạn mới**, tìm `@bob`, bấm **Kết bạn**.
 Bob đăng nhập và **Chấp nhận kết bạn**. Hai người có thể nhắn trực tiếp, kể cả khi
 người kia offline. Chọn bạn khác để đổi cuộc trò chuyện, không cần mời/kết thúc chat.
+Để chat nhóm, chọn **Nhóm chat → Tạo nhóm mới**, đặt tên, rồi mở **Thông tin nhóm**
+để mời bạn bè. Người nhận bấm **Tham gia nhóm** trên banner. Có thể gửi tin khi
+thành viên khác offline; họ đọc lại khi đăng nhập. Rời nhóm trong **Thông tin nhóm**;
+người cuối cùng rời sẽ xóa nhóm và lịch sử của nhóm.
 Xem [hướng dẫn giao diện](docs/UI.md) để chạy dev, đổi cổng và kiểm thử trình duyệt.
 
 ## Chạy client terminal
@@ -154,6 +161,11 @@ RESPONSE của LOGIN. Mật khẩu không hiển thị khi gõ. Sau đó dùng:
 - `/msg <@username hoặc user_id> <text>`: gửi trực tiếp cho bạn bè online/offline.
 - `/chats [after_user_id]`: alias danh sách bạn bè, có phân trang.
 - `/history <user_id> [before]`: lịch sử; dùng next_before để xem tin cũ hơn.
+- `/gcreate <name>`, `/groups`: tạo và xem nhóm đang tham gia.
+- `/gmembers <group_id>`, `/ginvite <group_id> <@username hoặc user_id>`: thành viên và mời bạn.
+- `/ginvites`, `/gaccept <invite_id>`, `/greject <invite_id>`: xem và trả lời lời mời nhóm.
+- `/gmsg <group_id> <text>`, `/ghistory <group_id> [before]`: gửi và xem lịch sử nhóm.
+- `/gleave <group_id>`: rời nhóm; người cuối cùng rời sẽ xóa nhóm.
 - `/logout`: đăng xuất và đóng client sau khi nhận phản hồi.
 - `/ping`: server phản hồi `pong: true`.
 - `/echo <text>`: server trả lại nội dung đã gửi.
@@ -164,7 +176,7 @@ Mở thêm client và đăng nhập bằng `bob` để thấy cập nhật onlin
 đăng nhập ở nơi khác bị từ chối với `ALREADY_ONLINE`. Client hiện in JSON để dễ
 quan sát giao thức; các sự kiện online/offline tự xuất hiện khi có thay đổi.
 
-Client còn có `/raw <JSON request>` để kiểm tra giao thức. Chat nhóm và heartbeat
+Client còn có `/raw <JSON request>` để kiểm tra giao thức. PONG cho heartbeat
 vẫn trả `NOT_IMPLEMENTED`. Khi đang chờ nhập mật khẩu, mọi dòng nhập
 được coi là mật khẩu; dùng Ctrl+C để hủy và thoát, terminal sẽ khôi phục echo.
 
@@ -197,6 +209,8 @@ Chín bộ kiểm thử gồm:
   preview/cursor đọc riêng từng người, đọc lặp/đọc cũ và giới hạn frame khi có 50 preview.
 - `history_integration`: lưu qua restart, phân quyền, phân trang theo byte,
   lỗi ghi, PING khi database bận, giới hạn hàng đợi và logout khi đang ghi.
+- `groups_integration`: 7 tình huống TCP/CLI cho nhóm, mời offline, lưu qua restart,
+  quyền, chuyển chủ/rời/xóa nhóm, cursor đọc, thứ tự chung và rollback khi ghi lỗi.
 
 Script tích hợp tự khởi động server trên cổng khả dụng và dọn tiến trình sau khi
 chạy; không cần mở server thủ công hoặc cài gói Python bên ngoài.
@@ -221,6 +235,7 @@ chatapp/
 - [Đặc tả giao thức](docs/PROTOCOL.md): framing, request, response, event và mã lỗi.
 - [Hướng dẫn build và chạy](docs/BUILD.md): tham số, giới hạn I/O và cách kiểm thử.
 - [Tài khoản mẫu](docs/ACCOUNTS.md): công cụ seed, dữ liệu SQLite và password hash.
-- [Kế hoạch kiểm thử](docs/TEST_PLAN.md): bằng chứng nghiệm thu M1/M2 và phần chưa thực hiện.
+- [Kế hoạch kiểm thử](docs/TEST_PLAN.md): bằng chứng nghiệm thu M1/M2/M3 và phần chưa thực hiện.
 - [Giao diện](docs/UI.md): cách chạy, tính năng hiện có và kiểm thử GUI.
 - [Lưu lịch sử](docs/HISTORY.md): schema, API, bảo đảm ghi và cách xem lại tin nhắn.
+- [Chat nhóm](docs/GROUPS.md): tạo/mời/tham gia/rời, lịch sử và quyền thành viên.

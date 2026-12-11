@@ -8,7 +8,7 @@ Tài liệu này là hợp đồng giao tiếp cho sản phẩm cuối trong
 - **M0, đã chạy:** kết nối, HELLO, client PING, ECHO, RESPONSE, ERROR và framing.
 - **M1, đã chạy:** LOGIN, LOGOUT, ONLINE_LIST và sự kiện online/offline.
 - **M2, đã chạy:** tìm username, kết bạn, nhắn riêng online/offline và lịch sử SQLite.
-- **M3, chưa làm:** nhóm, lời mời, thành viên và tin nhóm.
+- **M3, đã chạy:** nhóm, lời mời, thành viên, tin/lịch sử nhóm và cursor đọc SQLite.
 - **M4, chưa làm:** server PING và client PONG cho heartbeat.
 
 Thao tác đã được đặc tả nhưng chưa triển khai trả `NOT_IMPLEMENTED`.
@@ -140,9 +140,9 @@ Gửi ngay sau accept, trước các phản hồi khác:
   "event_id": "hello",
   "payload": {
     "server": "chatapp",
-    "stage": "friends",
+    "stage": "groups",
     "max_payload_bytes": 65536,
-    "implemented_operations": ["PING", "ECHO", "LOGIN", "LOGOUT", "ONLINE_LIST", "USER_SEARCH", "FRIEND_REQUEST", "FRIEND_RESPOND", "FRIEND_REQUESTS", "FRIEND_LIST", "PRIVATE_MESSAGE", "CHAT_LIST", "CHAT_HISTORY", "CHAT_MARK_READ"]
+    "implemented_operations": ["PING", "ECHO", "LOGIN", "LOGOUT", "ONLINE_LIST", "USER_SEARCH", "FRIEND_REQUEST", "FRIEND_RESPOND", "FRIEND_REQUESTS", "FRIEND_LIST", "PRIVATE_MESSAGE", "CHAT_LIST", "CHAT_HISTORY", "CHAT_MARK_READ", "GROUP_CREATE", "GROUP_LIST", "GROUP_MEMBERS", "GROUP_INVITE", "GROUP_INVITES", "GROUP_INVITE_ACCEPT", "GROUP_INVITE_REJECT", "GROUP_LEAVE", "GROUP_MESSAGE", "GROUP_HISTORY", "GROUP_MARK_READ"]
   }
 }
 ```
@@ -181,7 +181,7 @@ Kiểu dữ liệu dùng chung:
 
 ```text
 User       = {user_id: string, username: string}
-Member     = {user_id: string, username: string, online: bool, join_order: integer}
+Member     = {user_id: string, username: string, join_order: string (int64)}
 Group      = {group_id: string, name: string, owner_id: string, member_count: integer}
 ```
 
@@ -202,7 +202,8 @@ Group      = {group_id: string, name: string, owner_id: string, member_count: in
 - Sai username và sai password cùng trả INVALID_CREDENTIALS.
 - Phiên thứ hai nhận ALREADY_ONLINE, không thay thế phiên thứ nhất.
 - LOGOUT xếp RESPONSE trước khi đóng, đồng thời dọn trạng thái đúng một lần.
-- M1 chưa có nhóm nên groups trong LOGIN luôn là `[]`. LOGOUT ngừng nhận lệnh mới;
+- Trường groups trong LOGIN giữ `[]` để tương thích; tải nhóm bằng GROUP_LIST.
+  LOGOUT ngừng nhận lệnh mới;
   các frame gửi sau LOGOUT trong cùng batch không được xử lý.
 
 | Event | Người nhận | Payload |
@@ -254,7 +255,7 @@ CHAT_HISTORY sau login; không phát lại event cũ khi reconnect.
 | FRIEND_REQUESTED | Người nhận đang online | FriendRequest |
 | FRIEND_ACCEPTED | Hai bên đang online | friend_request_id, users: User[2] |
 | FRIEND_REJECTED | Hai bên đang online | friend_request_id, users: User[2] |
-| PRIVATE_MESSAGE | Hai bên đang online, gồm sender | message_id, history_id, conversation_id, sender: User, recipient: User, text, sent_at |
+| PRIVATE_MESSAGE | Hai bên đang online, gồm sender | message_id, history_id, activity_id, conversation_id, sender: User, recipient: User, text, sent_at |
 | CHAT_READ | Chỉ chính người đọc đang online | peer_user_id, read_through |
 
 last_message_ids ánh xạ user_id của từng bạn trong trang tới history_id mới nhất
@@ -264,11 +265,13 @@ phụ thuộc timestamp hoặc trang lịch sử đã mở. Event PRIVATE_MESSAG
 history_id để cập nhật ngay khi gửi/nhận; refresh giữ giá trị lớn hơn nếu có tin mới
 đến trong lúc tải danh sách. Người chưa có tin xếp sau, theo username.
 
-conversations ánh xạ mỗi peer trong trang tới {last_message, read_through}.
+conversations ánh xạ mỗi peer trong trang tới {last_message, read_through, activity_id}.
 last_message là null khi chưa có tin, hoặc {history_id, sender_id, text}; text
 là tối đa 120 ký tự đầu để 50 preview, kể cả control character cần escape, vẫn
 vừa frame 64 KiB. read_through là chuỗi int64 >= 0, mặc định "0". GUI in đậm khi
 tin cuối là tin nhận và history_id > read_through; tin mình gửi có tiền tố Bạn:.
+activity_id là chuỗi số nguyên int64 tăng chung giữa tin riêng và tin nhóm,
+dùng xếp thứ tự tab Tất cả; history_id vẫn dùng phân trang/đọc trong từng loại tin.
 
 CHAT_MARK_READ dùng history_id nguyên dương int64 của một tin trong cặp actor/peer,
 không được tự gán reader bằng payload. Sai định dạng trả INVALID_REQUEST; không có
@@ -303,44 +306,65 @@ phải kiểm tra user có thuộc nhóm hoặc có sở hữu lời mời liên
 
 | Request | Payload bắt buộc | Result | Lỗi nghiệp vụ chính |
 |---|---|---|---|
-| GROUP_CREATE | name | group: Group | LIMIT_EXCEEDED |
-| GROUP_LIST | `{}` | groups: Group[] | — |
-| GROUP_MEMBERS | group_id | group: Group, members: Member[] | NOT_FOUND, FORBIDDEN |
-| GROUP_INVITE | group_id, target_user_id | invite_id, expires_at | NOT_FOUND, FORBIDDEN, USER_OFFLINE, ALREADY_MEMBER, ALREADY_INVITED, LIMIT_EXCEEDED |
-| GROUP_INVITE_ACCEPT | invite_id | group: Group | NOT_FOUND, FORBIDDEN, REQUEST_EXPIRED, ALREADY_MEMBER, LIMIT_EXCEEDED |
-| GROUP_INVITE_REJECT | invite_id | `{}` | NOT_FOUND, FORBIDDEN, REQUEST_EXPIRED |
+| GROUP_CREATE | name | group: GroupSummary | LIMIT_EXCEEDED |
+| GROUP_LIST | `{}` | groups: GroupSummary[] | — |
+| GROUP_MEMBERS | group_id | group: Group, members: Member[], invites: PendingInvite[] | NOT_FOUND, FORBIDDEN |
+| GROUP_INVITE | group_id, target_user_id | invite_id, group: Group, invited_by: User | NOT_FOUND, FORBIDDEN, NOT_FRIENDS, ALREADY_MEMBER, ALREADY_INVITED, LIMIT_EXCEEDED |
+| GROUP_INVITES | `{}` | invites: GroupInvite[] (chỉ pending gửi tới actor) | — |
+| GROUP_INVITE_ACCEPT | invite_id | group: GroupSummary | NOT_FOUND, FORBIDDEN, ALREADY_MEMBER, INVALID_STATE, LIMIT_EXCEEDED |
+| GROUP_INVITE_REJECT | invite_id | `{}` | NOT_FOUND, FORBIDDEN |
 | GROUP_LEAVE | group_id | `{}` | NOT_FOUND, FORBIDDEN |
 | GROUP_MESSAGE | group_id, text | message_id, accepted_at | NOT_FOUND, FORBIDDEN |
+| GROUP_HISTORY | group_id, before tùy chọn | group: Group, messages: GroupStoredMessage[], next_before hoặc null | NOT_FOUND, FORBIDDEN |
+| GROUP_MARK_READ | group_id, history_id | group_id, read_through | NOT_FOUND, FORBIDDEN |
+
+GroupSummary bổ sung vào Group: activity_id, read_through (chuỗi int64 >= 0),
+last_message null hoặc {history_id, sender: User, text tối đa 120 ký tự}.
+GroupInvite = {invite_id, group: Group, invited_by: User}; không chứa preview/lịch sử.
+PendingInvite = {invite_id, target_user: User, invited_by: User}.
+GroupStoredMessage = {group_id, history_id, message_id, sender: User, text, sent_at}.
+Member = {user_id, username, join_order}; online lấy từ snapshot LOGIN/ONLINE_LIST
+và USER_ONLINE/USER_OFFLINE, không lưu trong membership SQLite.
 
 - name: UTF-8, 1..128 byte, không chỉ gồm whitespace ASCII; không bắt buộc duy nhất.
 - text: cùng quy tắc với PRIVATE_MESSAGE.
-- group/member list sắp theo ID và join_order tương ứng để kết quả ổn định.
-- Tối đa 128 nhóm/server, 16 nhóm/user, 20 thành viên/nhóm, 32 lời mời đang chờ
-  cho một người nhận. Kiểm tra lại giới hạn lúc chấp nhận, không chỉ lúc mời.
+- Group list sắp theo thứ tự actor tham gia; member list theo join_order.
+- Tối đa 128 nhóm/server, 16 nhóm/user, 20 thành viên/nhóm. Đếm hợp pending
+  thuộc nhóm hoặc gửi tới target: đạt 32 thì từ chối mời mới, nên mỗi nhóm và mỗi
+  target có tối đa 32 pending. Kiểm tra lại nhóm/user/thành viên lúc chấp nhận.
 - Người tạo được thêm vào nhóm ngay; GROUP_CREATE chỉ cần RESPONSE, không phát
   GROUP_MEMBER_JOINED cho thao tác tạo.
-- Lời mời hết hạn sau 60 giây. Mỗi cặp nhóm/người nhận chỉ có một lời mời chờ.
-- Lời mời bị hủy khi một bên offline, người mời rời, người nhận đã vào hoặc nhóm bị xóa.
+- Chỉ được mời bạn bè của actor, gồm cả người offline. Lời mời lưu qua restart,
+  không hết hạn 60 giây hoặc bị hủy khi offline. Mỗi cặp nhóm/người nhận chỉ một pending.
+- Lời mời đóng sau accept/reject; hủy khi người mời rời hoặc nhóm bị xóa.
 - GROUP_LIST trả nhóm user đang tham gia; không trả toàn bộ nhóm trên server.
+- Chỉ thành viên hiện tại được đọc/gửi/mời/xem thành viên/đánh dấu đọc. Có thể
+  đọc cả tin trước khi tham gia. GROUP_HISTORY phân trang như CHAT_HISTORY:
+  before nguyên dương int64, tối đa 20 tin và 48000 byte dữ liệu tin, thứ tự cũ → mới.
+- GROUP_MARK_READ xác minh tin thuộc nhóm, cursor tăng đơn điệu và chỉ áp cho actor.
+  GROUP_HISTORY không tự đánh dấu đọc. Tin và cursor chỉ ack sau commit SQLite.
 
 | Event | Người nhận | Payload |
 |---|---|---|
-| GROUP_INVITED | Người được mời | invite_id, group: Group, invited_by: User, expires_at |
+| GROUP_INVITED | Người được mời | invite_id, group: Group, invited_by: User |
 | GROUP_INVITE_CLOSED | Người mời và người nhận còn online | invite_id, group_id, reason |
-| GROUP_MEMBER_JOINED | Thành viên online sau khi thêm, gồm người mới | group_id, member: Member, owner_id |
-| GROUP_MEMBER_LEFT | Thành viên online còn lại và người rời nếu còn kết nối | group_id, user_id, owner_id: string hoặc null |
-| GROUP_MESSAGE | Thành viên online tại lúc xử lý, gồm người gửi | group_id, message_id, sender: User, text, sent_at |
+| GROUP_MEMBER_JOINED | Thành viên online sau khi thêm, gồm người mới | group: Group, user: User, members: Member[] |
+| GROUP_MEMBER_LEFT | Thành viên online còn lại và người rời nếu còn kết nối | group_id, group: Group hoặc null, user: User, members: Member[] còn lại |
+| GROUP_MESSAGE | Thành viên online tại lúc xử lý, gồm người gửi | group_id, message_id, history_id, activity_id, sender: User, text, sent_at |
+| GROUP_READ | Chỉ actor đang online | group_id, read_through |
 
-GROUP_INVITE_CLOSED reason: `accepted`, `rejected`, `expired`, `inviter_left`,
-`group_deleted`, `already_member` hoặc reason offline. Khi chấp nhận, trả RESPONSE,
+GROUP_INVITE_CLOSED reason: `accepted`, `rejected`, `inviter_left`,
+`group_deleted`. Khi chấp nhận, trả RESPONSE,
 phát GROUP_INVITE_CLOSED cho hai bên, rồi GROUP_MEMBER_JOINED cho nhóm.
 
 Khi rời nhóm, server xóa membership, chọn lại owner nếu cần rồi mới phát
-GROUP_MEMBER_LEFT. Nhóm rỗng có owner_id null và được xóa. Không có event GROUP_DELETED
+GROUP_MEMBER_LEFT. Người cuối rời xóa nhóm và toàn bộ lịch sử, event có group null.
+Không có event GROUP_DELETED
 riêng vì lúc đó không còn thành viên; các lời mời liên quan được đóng với reason group_deleted.
 
 Offline không phát GROUP_MEMBER_LEFT. Client cập nhật cờ online từ USER_OFFLINE;
-GROUP_MEMBERS luôn trả snapshot cờ online hiện tại. Chủ nhóm offline giữ nguyên quyền.
+Chủ nhóm offline giữ nguyên quyền. Chủ nhóm rời chuyển owner cho thành viên có
+join_order nhỏ nhất còn lại, kể cả người đó offline.
 
 Tin được xử lý trước GROUP_LEAVE có thể đã nằm trong hàng đợi người rời;
 tin được xử lý sau GROUP_LEAVE không được đưa vào hàng đợi đó.
@@ -359,15 +383,13 @@ tin được xử lý sau GROUP_LEAVE không được đưa vào hàng đợi đ
 | ALREADY_ONLINE | Tài khoản có phiên khác | M1 |
 | ALREADY_AUTHENTICATED | Phiên hiện tại đã đăng nhập | M1 |
 | AUTH_IN_PROGRESS | Worker đang xác thực phiên này | M1 |
-| USER_OFFLINE | Người nhận lời mời nhóm không online (đặc tả tương lai) | M3 |
 | SELF_TARGET | Tự kết bạn hoặc tự gửi tin riêng | M2 |
-| NOT_FRIENDS | Hai người chưa kết bạn, không được gửi tin riêng | M2 |
+| NOT_FRIENDS | Hai người chưa kết bạn, không được gửi tin riêng/mời nhóm | M2/M3 |
 | ALREADY_FRIENDS | Hai người đã là bạn bè | M2 |
 | ALREADY_REQUESTED | Cặp đã có một yêu cầu kết bạn pending | M2 |
 | NOT_FOUND | ID không tồn tại hoặc đã bị dọn | M2/M3 |
 | FORBIDDEN | Không có quyền trên chat/nhóm/lời mời | M2/M3 |
 | INVALID_STATE | Thao tác không phù hợp trạng thái hiện tại | M2/M4 |
-| REQUEST_EXPIRED | Yêu cầu/lời mời đã quá hạn | M2/M3 |
 | ALREADY_MEMBER | Người được mời đã là thành viên | M3 |
 | ALREADY_INVITED | Đã có lời mời chờ cho nhóm/người nhận | M3 |
 | LIMIT_EXCEEDED | Đạt giới hạn hàng đợi xác thực hoặc nhóm/thành viên/lời mời | M1/M3 |
@@ -375,7 +397,7 @@ tin được xử lý sau GROUP_LEAVE không được đưa vào hàng đợi đ
 
 Ở các mốc nghiệp vụ, kiểm tra theo thứ tự: parse → envelope → tên thao tác →
 đã triển khai → xác thực → tham số → quyền/trạng thái → xử lý.
-M1/M2 đã chạy; thao tác chat nhóm M3 và heartbeat M4 vẫn trả NOT_IMPLEMENTED.
+M1/M2/M3 đã chạy; PONG cho heartbeat M4 vẫn trả NOT_IMPLEMENTED.
 
 ## 9. Đồng thời, offline và reconnect
 
@@ -385,6 +407,7 @@ M1/M2 đã chạy; thao tác chat nhóm M3 và heartbeat M4 vẫn trả NOT_IMPL
 - Logout/FIN/reset phát USER_OFFLINE; quan hệ bạn bè, yêu cầu chờ và tin đã lưu vẫn giữ.
 - Gửi tin ngay trước LOGOUT: công việc đã nhận được commit trước xác nhận và trước
   sự kiện offline cho peer. Kết nối logout chờ phản hồi đang pending trước khi đóng.
-- Reconnect phải LOGIN lại, tải FRIEND_LIST/FRIEND_REQUESTS và CHAT_HISTORY. Không
+- Reconnect phải LOGIN lại, tải FRIEND_LIST/FRIEND_REQUESTS, GROUP_LIST/GROUP_INVITES,
+  rồi CHAT_HISTORY/GROUP_HISTORY cho hội thoại được chọn. Không
   tự retry ghi khi chưa biết kết quả vì chưa có deduplication/exactly-once.
 - Heartbeat cho mất mạng im lặng vẫn thuộc M4 chưa triển khai.

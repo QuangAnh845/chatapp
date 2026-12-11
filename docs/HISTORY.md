@@ -87,3 +87,15 @@ CHAT_MARK_READ chỉ cập nhật cursor của actor đã xác thực, xác nh�
 Sự kiện CHAT_READ chỉ gửi chính người đọc, không phải read receipt cho peer.
 Đọc lịch sử bằng CHAT_HISTORY không tự đánh dấu đọc, vì client có thể tải nền.
 GUI gửi đánh dấu riêng khi tin mới nhất đang hiển thị trong hội thoại được xem.
+
+## Tin nhóm và thứ tự hoạt động
+
+Tin nhóm dùng group_messages với seq riêng; cursor nằm trong group_members.
+GROUP_HISTORY/GROUP_MARK_READ chỉ dành cho thành viên hiện tại, gồm cả lịch sử
+trước khi tham gia. Người cuối cùng rời xóa nhóm và lịch sử nhóm.
+
+message_activity cấp ID tăng chung cho mỗi tin riêng hoặc nhóm trong cùng
+transaction ghi tin. FRIEND_LIST/CHAT_LIST và GROUP_LIST trả activity_id để GUI
+xếp thứ tự chung mà không phụ thuộc đồng hồ; history_id vẫn dùng phân trang/đọc.
+Migration group_activity_v1 bổ sung hoạt động của tin riêng cũ đúng một lần theo seq,
+giữ nguyên tài khoản, quan hệ, tin và cursor đọc. Xem [GROUPS.md](GROUPS.md).

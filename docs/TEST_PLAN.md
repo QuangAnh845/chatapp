@@ -1,10 +1,11 @@
-# Kiểm thử và nghiệm thu M1/M2
+# Kiểm thử và nghiệm thu M1/M2/M3
 
 ## 1. Phạm vi hiện tại
 
 M0 và M1: TCP framing, tài khoản, đăng nhập, quản lý phiên, logout và danh sách
-online; M2 hiện là tìm username, kết bạn, tin riêng online/offline và lịch sử SQLite.
-Chat nhóm, heartbeat, demo hai máy và đo tải chat cuối cùng chưa được nghiệm thu.
+online; M2 là tìm username, kết bạn, tin riêng online/offline và lịch sử SQLite.
+M3 có nhóm, lời mời offline, thành viên, chuyển chủ nhóm, lịch sử và cursor đọc.
+Heartbeat, demo hai máy và đo tải chat cuối cùng chưa được nghiệm thu.
 
 Chạy từ Ubuntu/WSL2 sau khi build:
 
@@ -28,6 +29,7 @@ khi chạy. Không ghi vào database demo và không cần server đang mở s�
 | authentication | 11 tình huống TCP/pseudo-terminal bên dưới |
 | friends_integration | 10 tình huống TCP/CLI: tìm username offline; yêu cầu và bạn bè qua restart; quyền/không phải bạn; yêu cầu giao nhau và nhiều bạn; đầu vào/xóa API mời chat cũ; chuyển lịch sử cũ; CLI nhắn offline; metadata tin gần nhất; preview và cursor đọc qua restart/không giảm/không giả reader/không đọc cặp khác; 50 preview với control character vẫn dưới frame 64 KiB |
 | history_integration | 7 tình huống: lưu qua logout/restart và ID không trùng; phân trang với UTF-8/control characters; chống đọc/giả reader; PING khi database bận và thứ tự tin/kết thúc; lỗi ghi không ack/phát tin; giới hạn 32 công việc; ghi trước logout và phiên mới không nhận sự kiện cũ |
+| groups_integration | 7 tình huống: offline/restart/lịch sử; quyền thành viên và chủ lời mời/từ chối; rời/chuyển chủ/hủy lời mời/xóa nhóm; phân trang UTF-8 và cursor không giảm/thứ tự chung với tin riêng; xác thực/giới hạn; rollback khi lỗi ghi và không giả sender; các lệnh CLI nhóm thật |
 
 Các tình huống của `authentication`:
 
@@ -89,16 +91,16 @@ khi gửi `/online`; không giả định LOGIN hoàn thành ngay khi gửi xong
 
 ## 5. Chưa nghiệm thu
 
-- FR-09 trở đi: nhóm và lời mời nhóm.
 - Mất mạng im lặng: cần heartbeat ở M4. M1 xử lý FIN, reset và các lỗi socket đã phát hiện.
 - Hai máy khác nhau trong LAN, firewall và chế độ mạng WSL2.
 - Hiệu năng, độ trễ và tải của tính năng chat thực tế.
 
-Mốc kế tiếp là M3: nhóm, lời mời nhóm, thành viên và tin nhóm.
+Mốc kế tiếp là M4: heartbeat, demo LAN, kiểm thử tải và báo cáo.
+Các luồng nhóm đã kiểm tra được mô tả ở [GROUPS.md](GROUPS.md).
 
 ## 6. Kiểm thử GUI bổ sung
 
-6 Node test cho bridge/framing và 14 browser test dùng C++/SQLite thật. Sáu bài
+6 Node test cho bridge/framing và 17 browser test dùng C++/SQLite thật. Sáu bài
 giữ các luồng login, online, ghi chú, mật khẩu, phiên trùng, mobile, disconnect,
 byte UTF-8/XSS và độ tương phản. Năm bài mới kiểm tra tìm @username offline,
 yêu cầu nhận/đã gửi qua reload, chấp nhận/từ chối, bạn bè nhắn offline hai chiều,
@@ -109,3 +111,6 @@ không đổi thứ tự chỉ vì mở chat/online, làm mới và đăng nhậ
 Hai bài preview kiểm tra chấm xanh/xám và không còn chữ trạng thái trong dòng
 preview, chưa có tin thì không có dòng, tiền tố Bạn:, chữ đậm chưa đọc qua reload,
 đọc khi đang xem và không tự đọc khi app ở nền hoặc danh sách mobile đang mở.
+Ba bài nhóm kiểm tra nhóm ba người, mời online/offline, lịch sử trước khi tham gia
+và sau đăng nhập lại, tên người gửi, tin offline/chưa đọc, thứ tự chung với chat riêng,
+chuyển trưởng nhóm/xóa khi người cuối rời, cùng tạo nhóm và bản nháp trên mobile.
