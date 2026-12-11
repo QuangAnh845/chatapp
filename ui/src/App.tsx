@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, Check, CheckCheck,
   Eye, EyeOff, Info, LockKeyhole, LogOut, MessageCircle, MessageSquare,
-  NotebookPen, Paperclip, PencilLine, RefreshCw, Search, Send, Settings2,
+  NotebookPen, Paperclip, PencilLine, RefreshCw, Search, Send,
   ShieldCheck, Smile, Sparkles, UsersRound, Wifi, X } from 'lucide-react'
 import { GlassButton } from '@/components/liquid-glass/glass-button'
 import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
@@ -211,10 +211,9 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
         <Brand compact />
         <div className="rail-links">
           <GlassIconButton label="Tin nhắn" active={view === 'all'} onClick={() => { setView('all'); setMobileConversation(false) }} icon={<MessageCircle />} />
-          <GlassIconButton label="Người đang online" active={view === 'online'} onClick={() => { setView('online'); setMobileConversation(false) }} icon={<UsersRound />} />
           <GlassIconButton label="Nhóm chat" active={view === 'groups'} onClick={() => { setView('groups'); setMobileConversation(false) }} icon={<MessageSquare />} />
         </div>
-        <div className="rail-bottom"><GlassIconButton label="Thông tin ứng dụng" onClick={() => setAbout(true)} icon={<Settings2 />} /><span className="rail-divider" /><GlassIconButton label="Tài khoản của tôi" onClick={() => setAbout(true)} icon={<Avatar name={chat.user.username} size="small" online />} /></div>
+        <div className="rail-bottom"><GlassIconButton label="Tài khoản của tôi" onClick={() => setAbout(true)} icon={<Avatar name={chat.user.username} size="small" online />} /></div>
       </nav>
 
       <aside className="conversation-list" aria-label="Danh sách trò chuyện">
@@ -223,7 +222,7 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
         </div>
         <div className="list-search"><Search /><input ref={searchInput} aria-label="Tìm người dùng" placeholder="Tìm trong bạn bè…" value={query} onChange={event => setQuery(event.target.value)} />{query && <GlassIconButton size="sm" label="Xóa tìm kiếm" onClick={() => setQuery('')} icon={<X />} />}</div>
         {view !== 'groups' && <div className="list-tabs"><GlassTabs<View> aria-label="Lọc cuộc trò chuyện" value={view} onValueChange={setView} options={[{ value: 'all', label: 'Tất cả' }, { value: 'online', label: <span className="online-tab"><span />Online <span className="tab-count">{onlineCount}</span></span> }]} highlightClassName="bg-white" className="bg-slate-100/80" /></div>}
-        <div className="list-section-label"><span>{view === 'groups' ? 'KHÔNG GIAN CHUNG' : 'CUỘC TRÒ CHUYỆN'}</span><GlassIconButton size="sm" label={`Lời mời kết bạn (${chat.incoming.length})`} onClick={() => { chat.clearSearch(); setFriendsOpen(true) }} icon={<UsersRound />} /><GlassIconButton size="sm" label="Cập nhật danh sách online" onClick={() => void chat.refresh()} disabled={chat.refreshing} icon={<RefreshCw className={chat.refreshing ? 'animate-spin' : ''} />} /></div>
+        <div className="list-section-label"><span>{view === 'groups' ? 'KHÔNG GIAN CHUNG' : 'CUỘC TRÒ CHUYỆN'}</span></div>
         <div className="conversation-items">
           {view === 'groups' ? <div className="list-empty"><UsersRound /><h3>Cùng nhau, sắp thôi.</h3><p>Tính năng tạo và tham gia nhóm sẽ có trong phiên bản tiếp theo.</p></div> : <>
             {view === 'all' && (!query || 'ghi chú của tôi'.includes(query.toLowerCase()) || chat.user.username.includes(query.toLowerCase())) && <button className={`conversation-item ${self ? 'selected' : ''}`} onClick={() => select('self')} aria-pressed={self}>
@@ -302,7 +301,6 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
         <div className="detail-info-row"><span className="detail-info-icon"><NotebookPen /></span><div><strong>{self ? 'Dành riêng cho bạn' : 'Kết nối trực tiếp'}</strong><p>{self ? 'Ghi lại những điều quan trọng' : 'Cập nhật trạng thái theo thời gian thực'}</p></div></div>
         <div className="detail-info-row"><span className="detail-info-icon"><LockKeyhole /></span><div><strong>{self ? 'Chỉ trong phiên hiện tại' : 'Lịch sử trò chuyện'}</strong><p>{self ? 'Ghi chú sẽ xoá khi đăng xuất' : 'Đăng nhập lại để xem tin nhắn cũ'}</p></div></div>
         <div className="detail-tip"><Sparkles /><strong>{self ? 'Một ý tưởng nhỏ mỗi ngày' : 'Mọi kết nối đều có ý nghĩa'}</strong><p>{self ? 'Đôi khi, chỉ cần viết ra là mọi thứ đã rõ ràng hơn một chút.' : 'Bạn bè có thể nhắn tin bất cứ lúc nào, kể cả khi người kia offline.'}</p></div>
-        <div className="detail-bottom"><span className="detail-bottom-title">ĐANG ĐĂNG NHẬP</span><div><Avatar name={chat.user.username} size="small" online /><span><strong>{displayName(chat.user.username)}</strong><small>Tài khoản của bạn</small></span><GlassIconButton size="sm" tone="danger" label="Đăng xuất" disabled={chat.loggingOut} onClick={() => void chat.logout()} icon={<LogOut />} /></div></div>
       </aside>}
     </div>
     {friendsOpen && <FriendsDialog chat={chat} onClose={() => setFriendsOpen(false)} onSelect={peer => { setView('all'); select(peer.user_id); setFriendsOpen(false) }} />}

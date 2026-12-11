@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
-import { befriend, login } from './helpers'
+import { befriend, login, logout } from './helpers'
 
 test('presence dots, latest previews and unread state persist and clear only after viewing', async ({ page, browser }) => {
   test.setTimeout(60000)
@@ -28,7 +28,7 @@ test('presence dots, latest previews and unread state persist and clear only aft
     await expect(bobRow.locator('.conversation-preview')).toHaveText('Bạn: Tin bạn gửi cho Bob')
     await expect(bobRow.locator('.conversation-preview')).toHaveCSS('font-weight', '400')
     await expect(aliceRow.locator('.conversation-preview')).toHaveCSS('font-weight', '700')
-    await bob.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+    await logout(bob)
     await expect(bobRow.locator('.online-dot')).toHaveAttribute('data-status', 'offline')
     await expect(bobRow.locator('.online-dot')).toHaveCSS('background-color', 'rgb(163, 173, 189)')
     await expect(bobRow.locator('.conversation-preview')).toHaveText('Bạn: Tin bạn gửi cho Bob')
@@ -37,7 +37,7 @@ test('presence dots, latest previews and unread state persist and clear only aft
     await page.screenshot({ path: 'artifacts/chat-previews-desktop.png', fullPage: true })
     await page.reload(); await login(page, 'charlie')
     await expect(aliceRow.locator('.conversation-preview')).toHaveCSS('font-weight', '700')
-    await page.getByRole('button', { name: 'Cập nhật danh sách online', exact: true }).click()
+
     await expect(aliceRow.locator('.conversation-preview')).toHaveCSS('font-weight', '700')
     await page.bringToFront(); await aliceRow.click()
     await expect(page.locator('.message-bubble')).toHaveText('Tin nhắn chưa đọc từ Alice 👋')
@@ -58,7 +58,7 @@ test('presence dots, latest previews and unread state persist and clear only aft
       document.dispatchEvent(new Event('visibilitychange'))
     })
     await expect(aliceRow.locator('.conversation-preview')).toHaveCSS('font-weight', '400')
-    await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+    await logout(page)
     await login(fresh, 'charlie')
     const restored = fresh.getByRole('button', { name: 'Alice Đang online', exact: true })
     await expect(restored.locator('.conversation-preview')).toHaveText('Tin mới khi cửa sổ của bạn ở nền')

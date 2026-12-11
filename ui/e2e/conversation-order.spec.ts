@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { befriend, login } from './helpers'
+import { befriend, login, logout } from './helpers'
 
 test('recent sent and received messages move conversations first and survive refresh and a new login', async ({ page, browser }) => {
   test.setTimeout(60000)
@@ -25,13 +25,13 @@ test('recent sent and received messages move conversations first and survive ref
     await expect(rows).toHaveText(['Alice', 'Bob'])
     await expect(page.locator('.conversation-header h2')).toHaveText('Bob')
     await expect(page.getByLabel('Nội dung tin nhắn')).toHaveValue('Bản nháp của Bob')
-    await page.getByRole('button', { name: 'Cập nhật danh sách online', exact: true }).click()
+
     await expect(rows).toHaveText(['Alice', 'Bob'])
     await page.getByRole('button', { name: /^Alice Đang online/ }).click()
     await expect(rows).toHaveText(['Alice', 'Bob'])
     await page.getByRole('button', { name: /^Bob Đang online/ }).click()
     await expect(page.getByLabel('Nội dung tin nhắn')).toHaveValue('Bản nháp của Bob')
-    await bob.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+    await logout(bob)
     await expect(page.getByRole('button', { name: 'Bob Hiện không online', exact: true })).toBeVisible()
     await expect(rows).toHaveText(['Alice', 'Bob'])
     await page.getByLabel('Nội dung tin nhắn').fill('Tin mới nhất gửi khi Bob offline')
@@ -43,9 +43,9 @@ test('recent sent and received messages move conversations first and survive ref
     await expect(rows).toHaveText(['Bob', 'Alice'])
     await page.reload(); await login(page, 'heidi')
     await expect(rows).toHaveText(['Bob', 'Alice'])
-    await page.getByRole('button', { name: 'Cập nhật danh sách online', exact: true }).click()
+
     await expect(rows).toHaveText(['Bob', 'Alice'])
-    await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+    await logout(page)
     await login(fresh, 'heidi')
     await expect(fresh.locator('.conversation-items .conversation-name').filter({ hasText: /^(Alice|Bob)$/ })).toHaveText(['Bob', 'Alice'])
   } finally { await aliceContext.close(); await bobContext.close(); await freshContext.close() }

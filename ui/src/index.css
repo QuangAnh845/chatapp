@@ -97,7 +97,6 @@
 .navigation-rail .brand-mark svg { width: 19px; height: 19px; }
 .rail-links { display: flex; flex-direction: column; gap: 13px; margin-top: 36px; }
 .rail-bottom { display: flex; flex-direction: column; align-items: center; gap: 16px; margin-top: auto; }
-.rail-divider { width: 24px; height: 1px; background: #e8edf5; }
 .avatar { position: relative; display: inline-flex; justify-content: center; align-items: center; width: 45px; height: 45px; border-radius: 15px; color: #5685d7; background: #e7f0ff; font-size: 17px; font-weight: 650; flex-shrink: 0; letter-spacing: -.5px; }
 .avatar.blue { color: #5b88d7; background: #e6efff; }
 .avatar.mint { color: #4b9d8c; background: #e3f2ed; }
@@ -255,13 +254,6 @@
 .detail-tip > svg { color: #94b0e1; width: 16px; height: 16px; margin-bottom: 11px; }
 .detail-tip > strong { display: block; color: #738bb0; font-size: 11px; font-weight: 500; }
 .detail-tip > p { color: #879bb9; font-size: 10px; line-height: 1.9; margin: 7px 0 0; }
-.detail-bottom { margin-top: auto; padding-top: 27px; }
-.detail-bottom-title { color: #adbbce; font-size: 8px; font-weight: 500; letter-spacing: 1px; }
-.detail-bottom > div { display: flex; align-items: center; gap: 10px; margin-top: 13px; }
-.detail-bottom > div > span:nth-child(2) { display: flex; flex-direction: column; gap: 5px; }
-.detail-bottom strong { color: #6c819f; font-size: 12px; font-weight: 500; }
-.detail-bottom small { color: #93a5bd; font-size: 10px; }
-.detail-bottom button { margin-left: auto; }
 .workspace-footer { display: flex; align-items: center; gap: 16px; height: 49px; padding: 0 7px; color: #a5b1c4; font-size: 9px; }
 .workspace-footer .brand { gap: 6px; font-size: 13px; letter-spacing: -.4px; color: #8295b3; }
 .workspace-footer .brand-mark { width: 18px; height: 18px; background: transparent; color: #91abd3; border-radius: 0; box-shadow: none; }

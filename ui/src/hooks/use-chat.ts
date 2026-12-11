@@ -21,7 +21,6 @@ export function useChat() {
   const [notice, setNotice] = useState('')
   const [loggingIn, setLoggingIn] = useState(false)
   const [loggingOut, setLoggingOut] = useState(false)
-  const [refreshing, setRefreshing] = useState(false)
   const [friendBusy, setFriendBusy] = useState(false)
   const friendLock = useRef(false)
   const leaving = useRef(false)
@@ -152,22 +151,6 @@ export function useChat() {
     try { await connection.request('LOGOUT') } catch { /* A closed socket also releases the session. */ }
     connection.close(); setUser(null); clearSession(); setError(''); setLoggingOut(false)
   }
-  async function refresh() {
-    const account = identity.current
-    if (!account) return
-    setRefreshing(true); setError('')
-    try {
-      const result = await connection.request<{ users: User[] }>('ONLINE_LIST')
-      if (identity.current !== account) return
-      setPeople(current => {
-        const updated = Object.fromEntries(Object.entries(current).map(([id, person]) => [id, { ...person, online: false }]))
-        for (const person of result.users) updated[person.user_id] = { ...current[person.user_id], ...person, online: true, friend: current[person.user_id]?.friend ?? false }
-        return updated
-      })
-      await refreshFriends(account)
-    } catch (cause) { if (identity.current === account) setError(cause instanceof Error ? cause.message : 'Chưa thể cập nhật danh sách.') }
-    finally { setRefreshing(false) }
-  }
   async function searchUser(username: string) {
     const account = identity.current, sequence = ++searchSequence.current
     if (!account) return
@@ -255,7 +238,7 @@ export function useChat() {
     const first = BigInt(a.lastMessageId ?? '0'), second = BigInt(b.lastMessageId ?? '0')
     return first === second ? a.username.localeCompare(b.username) : first > second ? -1 : 1
   }), notes, messages, history,
-    error, notice, loggingIn, loggingOut, refreshing, friendBusy, incoming, outgoing, searchResult, searching,
-    login, logout, refresh, searchUser, clearSearch, requestFriend, respondToFriend, sendNote, sendPrivate, loadHistory, markRead,
+    error, notice, loggingIn, loggingOut, friendBusy, incoming, outgoing, searchResult, searching,
+    login, logout, searchUser, clearSearch, requestFriend, respondToFriend, sendNote, sendPrivate, loadHistory, markRead,
     clearError: () => setError(''), clearNotice: () => setNotice('') }
 }
