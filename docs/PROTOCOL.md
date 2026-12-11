@@ -226,7 +226,7 @@ thời hạn 60 giây cho yêu cầu kết bạn. Các thao tác bên dưới y�
 | FRIEND_REQUEST | target_user_id | friend_request_id, from_user: User, to_user: User |
 | FRIEND_RESPOND | friend_request_id, accept: boolean | friend_request_id, users: User[2] |
 | FRIEND_REQUESTS | `{}` | incoming: FriendRequest[], outgoing: FriendRequest[] |
-| FRIEND_LIST | after_user_id tùy chọn | users: User[], next_after_user_id hoặc null |
+| FRIEND_LIST | after_user_id tùy chọn | users: User[], last_message_ids: object, next_after_user_id hoặc null |
 | PRIVATE_MESSAGE | peer_user_id, text | message_id, accepted_at |
 | CHAT_LIST | after_user_id tùy chọn | Alias của FRIEND_LIST |
 | CHAT_HISTORY | peer_user_id, before tùy chọn | peer: User, messages: StoredMessage[], next_before hoặc null |
@@ -253,7 +253,14 @@ CHAT_HISTORY sau login; không phát lại event cũ khi reconnect.
 | FRIEND_REQUESTED | Người nhận đang online | FriendRequest |
 | FRIEND_ACCEPTED | Hai bên đang online | friend_request_id, users: User[2] |
 | FRIEND_REJECTED | Hai bên đang online | friend_request_id, users: User[2] |
-| PRIVATE_MESSAGE | Hai bên đang online, gồm sender | message_id, conversation_id, sender: User, recipient: User, text, sent_at |
+| PRIVATE_MESSAGE | Hai bên đang online, gồm sender | message_id, history_id, conversation_id, sender: User, recipient: User, text, sent_at |
+
+last_message_ids ánh xạ user_id của từng bạn trong trang tới history_id mới nhất
+của cặp reader/peer, hoặc "0" khi chưa có tin. Các ID là chuỗi số nguyên int64;
+GUI so sánh bằng BigInt giảm dần để xếp cuộc trò chuyện theo tin mới nhất, không
+phụ thuộc timestamp hoặc trang lịch sử đã mở. Event PRIVATE_MESSAGE mang cùng
+history_id để cập nhật ngay khi gửi/nhận; refresh giữ giá trị lớn hơn nếu có tin mới
+đến trong lúc tải danh sách. Người chưa có tin xếp sau, theo username.
 
 Friend list trả tối đa 50 user/trang theo user_id tăng dần; dùng next_after_user_id
 cho trang kế tiếp. Danh sách không chứa cờ online; đối chiếu snapshot LOGIN/ONLINE_LIST

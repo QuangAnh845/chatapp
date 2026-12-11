@@ -17,6 +17,36 @@ class FriendsTests(ChatServerTests):
         self.assertEqual(response["type"], "ERROR", response)
         self.assertEqual(response["payload"]["code"], code)
 
+    def test_conversation_recency_is_persistent_scoped_and_uses_sent_and_received_messages(self):
+        a, b, c, d = (self.peer(name) for name in ("alice", "bob", "charlie", "david"))
+        for peer in (b, c, d):
+            self.start_chat(a, peer)
+        self.send(a, b, None, "Tin Alice gửi Bob")
+        self.send(c, a, None, "Tin Charlie gửi Alice mới hơn")
+        metadata = self.result(a.call("FRIEND_LIST"))["last_message_ids"]
+        self.assertGreater(int(metadata[c.user["user_id"]]), int(metadata[b.user["user_id"]]))
+        self.assertEqual(metadata[d.user["user_id"]], "0")
+        self.assertEqual(self.result(d.call("FRIEND_LIST"))["last_message_ids"], {a.user["user_id"]: "0"})
+        self.send(a, b, None, "Tin mới nhất cho Bob")
+        metadata = self.result(a.call("CHAT_LIST"))["last_message_ids"]
+        self.assertGreater(int(metadata[b.user["user_id"]]), int(metadata[c.user["user_id"]]))
+        latest = self.history(a, b)["messages"][-1]
+        self.assertEqual(metadata[b.user["user_id"]], latest["history_id"])
+        with sqlite3.connect(self.db) as database:
+            # Equal timestamps and int64 IDs beyond JavaScript Number's precision cannot erase ordering.
+            database.execute("UPDATE private_messages SET sent_at='2026-12-10T00:00:00Z'")
+            database.execute("UPDATE sqlite_sequence SET seq=9007199254740992 WHERE name='private_messages'")
+        sent = self.result(c.call("PRIVATE_MESSAGE", {"peer_user_id": a.user["user_id"], "text": "ID int64 lớn"}))
+        event = a.event("PRIVATE_MESSAGE")
+        c.event("PRIVATE_MESSAGE")
+        self.assertEqual(event["message_id"], sent["message_id"])
+        self.assertGreater(int(event["history_id"]), 9007199254740992)
+        metadata = self.result(a.call("FRIEND_LIST"))["last_message_ids"]
+        self.assertEqual(metadata[c.user["user_id"]], event["history_id"])
+        self.stop_server(); self.start_server()
+        a = self.peer("alice")
+        self.assertEqual(self.result(a.call("FRIEND_LIST"))["last_message_ids"], metadata)
+
     def test_username_search_finds_offline_users_and_validates_input(self):
         a = self.peer("alice")
         bob = self.result(a.call("USER_SEARCH", {"username": "@bob"}))

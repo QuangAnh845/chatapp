@@ -49,8 +49,9 @@ CTest chạy:
   rollback khi lỗi giữa chừng, unique username, đường dẫn mặc định và đầu vào lỗi.
 - `authentication`: 11 tình huống đăng nhập và presence; kiểm tra client bằng
   pseudo-terminal để xác nhận ẩn mật khẩu và khôi phục echo khi thoát/ngắt.
-- `friends_integration`: 7 tình huống tìm username offline, kết bạn/lưu qua restart,
-  quyền, yêu cầu giao nhau, nhiều bạn, chuyển lịch sử cũ và CLI gửi offline.
+- `friends_integration`: 8 tình huống tìm username offline, kết bạn/lưu qua restart,
+  quyền, yêu cầu giao nhau, nhiều bạn, chuyển lịch sử cũ, CLI gửi offline và metadata
+  tin gần nhất gồm int64 lớn, timestamp trùng, scope đúng từng cặp và qua restart.
 - `history_integration`: 7 tình huống lưu tin qua restart, phân quyền/phân trang,
   database bị khóa, lỗi commit, giới hạn 32 công việc và logout khi đang ghi.
 
