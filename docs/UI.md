@@ -19,6 +19,9 @@ Chức năng hiện hoạt động:
 - Yêu cầu nhận được hiện trên banner và trong cửa sổ Tìm bạn mới, giữ khi offline.
 - Bạn bè gửi tin trực tiếp, kể cả khi người kia offline, không có lời mời mở chat.
 - Chuyển nhiều người, bản nháp riêng, emoji, tìm lịch sử và tải thêm tin cũ.
+- Cuộc trò chuyện với bạn bè được sắp theo tin gửi/nhận gần nhất, mới nhất ở đầu.
+  Thứ tự giữ qua làm mới, reload và đăng nhập ở trình duyệt khác. Bạn chưa có tin
+  nằm sau các cuộc trò chuyện đã có tin, sắp theo username khi cùng mức hoạt động.
 - Tab Tất cả chứa bạn bè online/offline; Online lọc bạn đang kết nối. Danh sách
   bạn bè lấy từ SQLite, có cả trên trình duyệt mới và khi chưa có tin nhắn.
 
@@ -129,13 +132,15 @@ Trên Ubuntu thiếu thư viện chạy Chromium, cài một lần bằng
 
 - Node test: 6 tình huống framing và bridge, gồm UTF-8, dữ liệu chia nhỏ/gộp,
   socket riêng mỗi tab, đóng tab giải phóng TCP, từ chối origin khác và frame lỗi.
-- Playwright: 11 tình huống GUI với server C++ và SQLite thật. Kiểm tra đăng nhập,
+- Playwright: 12 tình huống GUI với server C++ và SQLite thật. Kiểm tra đăng nhập,
   hai user online/offline, ghi chú, tìm kiếm, logout, lỗi mật khẩu, phiên trùng,
   mobile, emoji, mất kết nối, giới hạn byte UTF-8 và HTML hiển thị như văn bản.
   Tab đang chọn được kiểm tra độ tương phản khi hệ điều hành dùng chế độ tối/sáng.
   Năm tình huống bạn bè kiểm tra tìm username offline/yêu cầu qua login, từ chối,
   nhắn offline hai chiều và xem lại trên context mới, nhiều bạn/bản nháp riêng,
   không lộ tin sang người khác, Tất cả/Online, mobile và phân trang 22 tin đã lưu.
+  Một tình huống kiểm tra thứ tự khi gửi/nhận, gửi cho bạn offline, draft/đang chọn
+  không đổi khi dòng di chuyển, làm mới, lọc online và đăng nhập trên context mới.
 - Browser test tự seed database tạm, chọn cổng TCP khả dụng và khởi động UI trên
   5173. Nếu giao diện đang chạy trên 5173, có thể dùng cổng riêng cho kiểm thử:
   `UI_TEST_PORT=5174 npm run test:e2e`.

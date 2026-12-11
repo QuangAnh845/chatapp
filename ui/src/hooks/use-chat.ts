@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChatConnection, friendlyError, type HistoryPage, type LoginResult, type User } from '@/lib/connection'
 
-export type Person = User & { online: boolean; friend: boolean }
+export type Person = User & { online: boolean; friend: boolean; lastMessageId?: string }
 export type Note = { id: string; text: string; time: string; status: 'sending' | 'sent' | 'failed'; mine?: boolean }
 export type FriendRequest = { friend_request_id: string; from_user: User; to_user: User }
 type SearchResult = { user: User | null; relationship: 'self' | 'friend' | 'incoming' | 'outgoing' | 'none'; friend_request_id?: string | null }
 type HistoryState = { loaded: boolean; loading: boolean; before: string | null; failed: boolean }
+
+function latestMessageId(previous = '0', next = '0') {
+  return BigInt(previous) > BigInt(next) ? previous : next
+}
 
 export function useChat() {
   const connection = useMemo(() => new ChatConnection(), [])
@@ -42,7 +46,7 @@ export function useChat() {
     setOutgoing(current => current.filter(request => request.friend_request_id !== id))
     const peer = (payload.users as User[]).find(person => person.user_id !== identity.current?.user_id)
     if (!peer || !identity.current) return
-    if (accepted) setPeople(current => ({ ...current, [peer.user_id]: { ...peer, online: current[peer.user_id]?.online ?? false, friend: true } }))
+    if (accepted) setPeople(current => ({ ...current, [peer.user_id]: { ...current[peer.user_id], ...peer, online: current[peer.user_id]?.online ?? false, friend: true } }))
     setSearchResult(current => current?.user?.user_id === peer.user_id ? { user: peer, relationship: accepted ? 'friend' : 'none' } : current)
     setNotice(accepted ? `Bạn và ${peer.username} đã trở thành bạn bè.` : 'Yêu cầu kết bạn đã được từ chối.')
   }
@@ -51,7 +55,7 @@ export function useChat() {
     const unsubscribe = connection.subscribe(message => {
       if (message.type === 'USER_ONLINE') {
         const person = message.payload.user as User
-        setPeople(current => ({ ...current, [person.user_id]: { ...person, online: true, friend: current[person.user_id]?.friend ?? false } }))
+        setPeople(current => ({ ...current, [person.user_id]: { ...current[person.user_id], ...person, online: true, friend: current[person.user_id]?.friend ?? false } }))
       } else if (message.type === 'USER_OFFLINE') {
         const id = String(message.payload.user_id)
         setPeople(current => current[id] ? { ...current, [id]: { ...current[id], online: false } } : current)
@@ -68,7 +72,8 @@ export function useChat() {
         const mine = sender.user_id === identity.current.user_id
         const peer = mine ? recipient : sender
         const note: Note = { id: String(message.payload.message_id), text: String(message.payload.text), time: String(message.payload.sent_at), status: 'sent', mine }
-        setPeople(current => ({ ...current, [peer.user_id]: { ...peer, friend: true, online: current[peer.user_id]?.online ?? false } }))
+        setPeople(current => ({ ...current, [peer.user_id]: { ...peer, friend: true, online: current[peer.user_id]?.online ?? false,
+          lastMessageId: latestMessageId(current[peer.user_id]?.lastMessageId, message.payload.history_id as string | undefined) } }))
         setMessages(current => {
           const previous = current[peer.user_id] ?? []
           return previous.some(item => item.id === note.id) ? current : { ...current, [peer.user_id]: [...previous, note] }
@@ -86,11 +91,12 @@ export function useChat() {
   async function refreshFriends(account: User) {
     let after: string | null = null
     do {
-      const page: { users: User[]; next_after_user_id: string | null } = await connection.request('FRIEND_LIST', after ? { after_user_id: after } : {})
+      const page: { users: User[]; last_message_ids?: Record<string, string>; next_after_user_id: string | null } = await connection.request('FRIEND_LIST', after ? { after_user_id: after } : {})
       if (identity.current !== account) return
       setPeople(current => {
         const updated = { ...current }
-        for (const person of page.users) updated[person.user_id] = { ...person, online: current[person.user_id]?.online ?? false, friend: true }
+        for (const person of page.users) updated[person.user_id] = { ...person, online: current[person.user_id]?.online ?? false, friend: true,
+          lastMessageId: latestMessageId(current[person.user_id]?.lastMessageId, page.last_message_ids?.[person.user_id]) }
         return updated
       })
       after = page.next_after_user_id
@@ -128,7 +134,7 @@ export function useChat() {
       if (identity.current !== account) return
       setPeople(current => {
         const updated = Object.fromEntries(Object.entries(current).map(([id, person]) => [id, { ...person, online: false }]))
-        for (const person of result.users) updated[person.user_id] = { ...person, online: true, friend: current[person.user_id]?.friend ?? false }
+        for (const person of result.users) updated[person.user_id] = { ...current[person.user_id], ...person, online: true, friend: current[person.user_id]?.friend ?? false }
         return updated
       })
       await refreshFriends(account)
@@ -201,7 +207,10 @@ export function useChat() {
     catch (cause) { if (identity.current === account && !leaving.current) setError(cause instanceof Error ? cause.message : 'Chưa gửi được tin nhắn.'); return false }
   }
 
-  return { user, people: Object.values(people).sort((a, b) => a.username.localeCompare(b.username)), notes, messages, history,
+  return { user, people: Object.values(people).sort((a, b) => {
+    const first = BigInt(a.lastMessageId ?? '0'), second = BigInt(b.lastMessageId ?? '0')
+    return first === second ? a.username.localeCompare(b.username) : first > second ? -1 : 1
+  }), notes, messages, history,
     error, notice, loggingIn, loggingOut, refreshing, friendBusy, incoming, outgoing, searchResult, searching,
     login, logout, refresh, searchUser, clearSearch, requestFriend, respondToFriend, sendNote, sendPrivate, loadHistory,
     clearError: () => setError(''), clearNotice: () => setNotice('') }

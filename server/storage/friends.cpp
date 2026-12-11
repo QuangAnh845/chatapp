@@ -114,19 +114,25 @@ Json process_friends(sqlite3* db, HistoryOperation operation, const std::string&
     if (operation == HistoryOperation::List) {
         if (payload.contains("after_user_id") && !valid_id(payload, "after_user_id")) return error("INVALID_REQUEST");
         auto query = prepare(db, R"sql(
-            SELECT u.id,u.username FROM users u JOIN friendships f
+            SELECT u.id,u.username,
+                max(coalesce((SELECT max(m.seq) FROM private_messages m WHERE m.sender_id=?1 AND m.recipient_id=u.id),0),
+                    coalesce((SELECT max(m.seq) FROM private_messages m WHERE m.recipient_id=?1 AND m.sender_id=u.id),0))
+            FROM users u JOIN friendships f
             ON (f.first_id=?1 AND f.second_id=u.id) OR (f.second_id=?1 AND f.first_id=u.id)
             WHERE u.id > ?2 ORDER BY u.id LIMIT 51
         )sql");
         bind_text(query.get(), 1, actor);
         bind_text(query.get(), 2, payload.value("after_user_id", std::string{}));
         auto users = Json::array();
+        auto last_message_ids = Json::object();
         bool more = false;
         while (row(query.get())) {
             if (users.size() == 50) { more = true; break; }
             users.push_back({{"user_id", column(query.get(), 0)}, {"username", column(query.get(), 1)}});
+            last_message_ids[column(query.get(), 0)] = column(query.get(), 2);
         }
-        return {{"users", users}, {"next_after_user_id", more ? users.back()["user_id"] : Json(nullptr)}};
+        return {{"users", users}, {"last_message_ids", last_message_ids},
+            {"next_after_user_id", more ? users.back()["user_id"] : Json(nullptr)}};
     }
     if (operation == HistoryOperation::FriendRequests) {
         auto query = prepare(db, "SELECT id,from_user,to_user FROM friend_requests WHERE (from_user=?1 OR to_user=?1) AND status='pending' ORDER BY id");
@@ -196,7 +202,8 @@ Json process_friends(sqlite3* db, HistoryOperation operation, const std::string&
         bind_text(insert.get(), 1, id); bind_text(insert.get(), 2, "dm_" + conversation);
         bind_text(insert.get(), 3, actor); bind_text(insert.get(), 4, peer);
         bind_text(insert.get(), 5, text); bind_text(insert.get(), 6, time); row(insert.get());
-        const Json message{{"message_id", id}, {"conversation_id", "dm_" + conversation},
+        const auto history_id = std::to_string(sqlite3_last_insert_rowid(db));
+        const Json message{{"message_id", id}, {"history_id", history_id}, {"conversation_id", "dm_" + conversation},
             {"sender", user(db, actor)}, {"recipient", user(db, peer)}, {"text", text}, {"sent_at", time}};
         events.push_back({{actor, peer}, "PRIVATE_MESSAGE", message});
         return {{"message_id", id}, {"accepted_at", time}};
