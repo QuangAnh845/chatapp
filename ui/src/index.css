@@ -105,6 +105,7 @@
 .avatar.lilac { color: #9481ce; background: #eee8fc; }
 .avatar > svg { width: 21px; height: 21px; stroke-width: 1.7; }
 .avatar .online-dot { position: absolute; width: 10px; height: 10px; background: #42bd8b; border: 2px solid white; border-radius: 50%; right: -1px; bottom: 0; }
+.avatar .online-dot.offline { background: #a3adbd; }
 .avatar.small { width: 34px; height: 34px; border-radius: 12px; font-size: 13px; }
 .avatar.small .online-dot { width: 9px; height: 9px; }
 .avatar.header-avatar { width: 40px; height: 40px; border-radius: 14px; font-size: 16px; }
@@ -134,8 +135,10 @@
 .conversation-copy { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 .conversation-name { display: flex; align-items: center; gap: 7px; color: #344563; font-weight: 650; font-size: 13px; white-space: nowrap; }
 .you-label { color: #8198bd; font-size: 10px; font-weight: 400; }
-.conversation-preview { display: block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #8190a8; font-size: 11px; }
+.conversation-preview { display: block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #8190a8; font-size: 11px; font-weight: 400; }
 .conversation-item.selected .conversation-preview { color: #8299be; }
+.conversation-item[data-unread="true"] .conversation-preview { font-weight: 700; color: #263c60; }
+.history-end { height: 1px; flex-shrink: 0; }
 .conversation-item > time { position: absolute; top: 14px; right: 10px; font-size: 9px; color: #96a8c4; }
 .list-empty { display: flex; align-items: center; flex-direction: column; text-align: center; gap: 10px; padding: 45px 20px; color: #9aa8bb; font-size: 12px; line-height: 1.8; }
 .list-empty > svg { width: 30px; height: 30px; color: #b4c4dc; }

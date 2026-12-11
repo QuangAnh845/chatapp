@@ -21,13 +21,13 @@ function Brand({ compact = false }: { compact?: boolean }) {
   </a>
 }
 
-function Avatar({ name, size = '', online = false, self = false }: {
-  name: string; size?: string; online?: boolean; self?: boolean
+function Avatar({ name, size = '', online = false, self = false, presence = false }: {
+  name: string; size?: string; online?: boolean; self?: boolean; presence?: boolean
 }) {
   const color = ['blue', 'mint', 'peach', 'lilac'][name.charCodeAt(0) % 4]
   return <span className={`avatar ${color} ${size}`} aria-hidden="true">
     {self ? <NotebookPen /> : name.slice(0, 1).toUpperCase()}
-    {online && <span className="online-dot" />}
+    {(online || presence) && <span className={`online-dot ${online ? '' : 'offline'}`} data-status={online ? 'online' : 'offline'} />}
   </span>
 }
 
@@ -127,9 +127,13 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
   const [messageQuery, setMessageQuery] = useState('')
   const [about, setAbout] = useState(false)
   const [friendsOpen, setFriendsOpen] = useState(false)
+  const [viewportWidth, setViewportWidth] = useState(window.innerWidth)
+  const [pageActive, setPageActive] = useState(() => document.visibilityState === 'visible' && document.hasFocus())
+  const [bottomVisible, setBottomVisible] = useState(false)
   const searchInput = useRef<HTMLInputElement>(null)
   const draftInput = useRef<HTMLTextAreaElement>(null)
   const messagesEnd = useRef<HTMLDivElement>(null)
+  const historyPanel = useRef<HTMLElement>(null)
   const aboutDialog = useRef<HTMLDialogElement>(null)
   const self = selected === 'self'
   const draft = drafts[selected] ?? ''
@@ -143,10 +147,36 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
   const canWrite = self || Boolean(person?.friend)
   const byteCount = new TextEncoder().encode(draft).length
   const history = chat.history[selected]
+  const lastVisibleId = currentMessages.at(-1)?.historyId
+  const conversationVisible = !self && (viewportWidth > 720 || mobileConversation) && !about && !friendsOpen && !searchMessages &&
+    !(details && viewportWidth < 1280) && pageActive
 
   useEffect(() => { messagesEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [currentMessages.at(-1)?.id, selected])
   useEffect(() => { if (selected !== 'self') void chat.loadHistory(selected) }, [selected])
   useEffect(() => { if (about) aboutDialog.current?.showModal(); else aboutDialog.current?.close() }, [about])
+  useEffect(() => {
+    const active = () => setPageActive(document.visibilityState === 'visible' && document.hasFocus())
+    const resize = () => setViewportWidth(window.innerWidth)
+    window.addEventListener('focus', active); window.addEventListener('blur', active)
+    document.addEventListener('visibilitychange', active); window.addEventListener('resize', resize)
+    return () => {
+      window.removeEventListener('focus', active); window.removeEventListener('blur', active)
+      document.removeEventListener('visibilitychange', active); window.removeEventListener('resize', resize)
+    }
+  }, [])
+  useEffect(() => {
+    const end = messagesEnd.current, panel = historyPanel.current
+    if (!end || !panel) return
+    const observer = new IntersectionObserver(entries => setBottomVisible(entries[0].isIntersecting), { root: panel, threshold: 1 })
+    observer.observe(end)
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => {
+    if (!conversationVisible || document.visibilityState !== 'visible' || !document.hasFocus() ||
+        !history?.loaded || !lastVisibleId || lastVisibleId !== person?.lastMessageId) return
+    const end = messagesEnd.current?.getBoundingClientRect(), panel = historyPanel.current?.getBoundingClientRect()
+    if (end && panel && end.top >= panel.top && end.bottom <= panel.bottom) void chat.markRead(selected, lastVisibleId)
+  }, [conversationVisible, bottomVisible, history?.loaded, lastVisibleId, person?.lastMessageId, person?.readThrough, selected])
 
   function select(id: string) {
     setSelected(id)
@@ -201,10 +231,20 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
               <span className="conversation-copy"><span className="conversation-name">Ghi chú của tôi <span className="you-label">Bạn</span></span><span className="conversation-preview">{chat.notes.at(-1)?.text ?? 'Một nơi dành cho ý tưởng của bạn'}</span></span>
               {chat.notes.length > 0 && <time>{clock(chat.notes.at(-1)!.time)}</time>}
             </button>}
-            {people.map(person => <button key={person.user_id} className={`conversation-item ${selected === person.user_id ? 'selected' : ''}`} onClick={() => select(person.user_id)} aria-pressed={selected === person.user_id}>
-              <Avatar name={person.username} online={person.online} />
-              <span className="conversation-copy"><span className="conversation-name">{displayName(person.username)}</span><span className="conversation-preview">{person.online ? 'Đang online · Sẵn sàng kết nối' : 'Hiện không online'}</span></span>
-            </button>)}
+            {people.map(person => {
+              const preview = person.lastMessage
+              const mine = preview?.sender_id === chat.user.user_id
+              const unread = Boolean(preview && !mine && BigInt(preview.history_id) > BigInt(person.readThrough ?? '0'))
+              return <button key={person.user_id} className={`conversation-item ${selected === person.user_id ? 'selected' : ''}`} data-unread={unread || undefined}
+                aria-label={`${displayName(person.username)} ${person.online ? 'Đang online' : 'Hiện không online'}`}
+                aria-description={preview ? `${unread ? 'Tin nhắn chưa đọc. ' : ''}${mine ? 'Bạn: ' : ''}${preview.text}` : undefined}
+                onClick={() => select(person.user_id)} aria-pressed={selected === person.user_id}>
+                <Avatar name={person.username} online={person.online} presence />
+                <span className="conversation-copy"><span className="conversation-name">{displayName(person.username)}</span>
+                  {preview && <span className="conversation-preview">{mine ? 'Bạn: ' : ''}{preview.text}</span>}
+                </span>
+              </button>
+            })}
             {people.length === 0 && <div className="list-empty subtle"><span className="empty-dot-grid">{query ? <Search /> : <UsersRound />}</span><p>{query ? 'Chưa tìm thấy người dùng này.' : view === 'online' ? 'Chưa có bạn bè đang online.' : 'Tìm bạn bằng @username để bắt đầu kết nối.'}</p></div>}
           </>}
         </div>
@@ -224,7 +264,7 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
         {searchMessages && <div className="message-search"><Search /><input aria-label="Nội dung cần tìm" placeholder={self ? 'Tìm trong ghi chú của bạn…' : 'Tìm trong cuộc trò chuyện…'} value={messageQuery} onChange={event => setMessageQuery(event.target.value)} autoFocus /><GlassIconButton size="sm" label={self ? 'Đóng tìm kiếm ghi chú' : 'Đóng tìm kiếm cuộc trò chuyện'} onClick={() => { setSearchMessages(false); setMessageQuery('') }} icon={<X />} /></div>}
         {chat.error && <div className="workspace-error" role="alert"><Info /><span>{chat.error}</span><GlassIconButton size="sm" label="Đóng thông báo" onClick={chat.clearError} icon={<X />} /></div>}
         {chat.notice && <div className="chat-notice" role="status"><Info /><span>{chat.notice}</span><GlassIconButton size="sm" label="Đóng trạng thái trò chuyện" onClick={chat.clearNotice} icon={<X />} /></div>}
-        <section className="message-history" aria-label="Tin nhắn" aria-live="polite">
+        <section ref={historyPanel} className="message-history" aria-label="Tin nhắn" aria-live="polite">
           {!self && (history?.loading || history?.failed || history?.before) && <div className="history-toolbar">
             {history.loading ? <span role="status">Đang tải tin nhắn…</span> : <GlassButton size="sm" material="tinted" className="bg-slate-100 text-slate-600" onClick={() => void chat.loadHistory(selected, Boolean(history.before))}>{history.failed ? 'Tải lại lịch sử' : 'Xem tin nhắn cũ hơn'}</GlassButton>}
           </div>}
@@ -239,7 +279,7 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
             <p>{self ? <>Một dòng ghi chú, một việc cần làm, hay một ý tưởng bất chợt.<br />Bắt đầu bằng điều bạn đang nghĩ.</> : <>Gửi lời chào đầu tiên tới người bạn của bạn.<br />Tin nhắn vẫn được lưu khi {title} offline.</>}</p>
             {self && <div className="note-suggestions"><GlassButton size="sm" material="tinted" className="bg-slate-100 text-slate-500" iconPosition="start" icon={<Check />} onClick={() => { setDraft('Việc cần làm hôm nay: '); draftInput.current?.focus() }}>Việc cần làm</GlassButton><GlassButton size="sm" material="tinted" className="bg-slate-100 text-slate-500" iconPosition="start" icon={<Sparkles />} onClick={() => { setDraft('Một ý tưởng nhỏ: '); draftInput.current?.focus() }}>Ý tưởng bất chợt</GlassButton></div>}
           </div>}
-          <div ref={messagesEnd} />
+          <div ref={messagesEnd} className="history-end" />
         </section>
         <div className="composer-area">
           {!self && person?.friend && !person.online && <p className="offline-chat-hint">{title} đang offline. Tin nhắn của bạn vẫn được lưu để họ đọc khi trở lại.</p>}

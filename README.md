@@ -30,6 +30,8 @@ server C++, tài khoản SQLite và giao thức chat.
 - Bạn bè gửi/nhận tin UTF-8, kể cả khi người nhận offline; đổi người chat trực tiếp.
 - Tab Tất cả giữ bạn bè online/offline, kể cả trên trình duyệt khác.
 - Cuộc trò chuyện có tin gửi/nhận mới nhất lên đầu, giữ thứ tự sau đăng nhập lại.
+- Chấm xanh/xám báo bạn bè online/offline; dòng xem trước hiện tin gần nhất,
+  thêm “Bạn: ” cho tin mình gửi và in đậm tin nhận chưa đọc. Trạng thái đọc lưu SQLite.
 - Tin nhắn riêng lưu SQLite ở server; xem lại sau reload, logout, restart server
   hoặc trên trình duyệt khác. Có nút tải thêm tin cũ và kiểm tra quyền từng tài khoản.
 
@@ -189,9 +191,10 @@ Chín bộ kiểm thử gồm:
   khoản thiếu, rollback khi lỗi và kiểm tra tính toàn vẹn dữ liệu.
 - `authentication`: 11 tình huống đăng nhập/online/logout thực tế và kiểm tra nhập
   ẩn mật khẩu bằng pseudo-terminal, kể cả khi Ctrl+C hoặc server ngắt.
-- `friends_integration`: 8 tình huống TCP/CLI cho tìm offline, kết bạn qua restart,
+- `friends_integration`: 10 tình huống TCP/CLI cho tìm offline, kết bạn qua restart,
   quyền, yêu cầu giao nhau, nhiều bạn, chuyển dữ liệu cũ, gửi offline từ terminal
-  và metadata thứ tự tin gần nhất qua restart, gồm ID int64 lớn và kiểm tra quyền.
+  và metadata thứ tự tin gần nhất qua restart, gồm ID int64 lớn và kiểm tra quyền;
+  preview/cursor đọc riêng từng người, đọc lặp/đọc cũ và giới hạn frame khi có 50 preview.
 - `history_integration`: lưu qua restart, phân quyền, phân trang theo byte,
   lỗi ghi, PING khi database bận, giới hạn hàng đợi và logout khi đang ghi.
 

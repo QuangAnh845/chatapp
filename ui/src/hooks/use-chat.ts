@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChatConnection, friendlyError, type HistoryPage, type LoginResult, type User } from '@/lib/connection'
 
-export type Person = User & { online: boolean; friend: boolean; lastMessageId?: string }
-export type Note = { id: string; text: string; time: string; status: 'sending' | 'sent' | 'failed'; mine?: boolean }
+export type MessagePreview = { history_id: string; sender_id: string; text: string }
+export type Person = User & { online: boolean; friend: boolean; lastMessageId?: string; lastMessage?: MessagePreview | null; readThrough?: string }
+export type Note = { id: string; historyId?: string; text: string; time: string; status: 'sending' | 'sent' | 'failed'; mine?: boolean }
 export type FriendRequest = { friend_request_id: string; from_user: User; to_user: User }
 type SearchResult = { user: User | null; relationship: 'self' | 'friend' | 'incoming' | 'outgoing' | 'none'; friend_request_id?: string | null }
 type HistoryState = { loaded: boolean; loading: boolean; before: string | null; failed: boolean }
@@ -33,12 +34,20 @@ export function useChat() {
   const [messages, setMessages] = useState<Record<string, Note[]>>({})
   const [history, setHistory] = useState<Record<string, HistoryState>>({})
   const historyState = useRef<Record<string, HistoryState>>({})
+  const readCursors = useRef<Record<string, string>>({})
+  const markingRead = useRef(new Map<string, { wanted: string }>())
 
   function clearSearch() { searchSequence.current++; setSearchResult(null); setSearching(false) }
   function clearSession() {
     identity.current = null
     setPeople({}); setNotes([]); setIncoming([]); setOutgoing([]); setMessages({}); setNotice('')
     historyState.current = {}; setHistory({}); clearSearch()
+    readCursors.current = {}; markingRead.current.clear()
+  }
+  function applyRead(peerId: string, through: string) {
+    readCursors.current[peerId] = latestMessageId(readCursors.current[peerId], through)
+    setPeople(current => current[peerId] ? { ...current, [peerId]: { ...current[peerId],
+      readThrough: latestMessageId(current[peerId].readThrough, through) } } : current)
   }
   function friendChanged(accepted: boolean, payload: Record<string, unknown>) {
     const id = String(payload.friend_request_id)
@@ -71,13 +80,22 @@ export function useChat() {
         if (!identity.current) return
         const mine = sender.user_id === identity.current.user_id
         const peer = mine ? recipient : sender
-        const note: Note = { id: String(message.payload.message_id), text: String(message.payload.text), time: String(message.payload.sent_at), status: 'sent', mine }
-        setPeople(current => ({ ...current, [peer.user_id]: { ...peer, friend: true, online: current[peer.user_id]?.online ?? false,
-          lastMessageId: latestMessageId(current[peer.user_id]?.lastMessageId, message.payload.history_id as string | undefined) } }))
+        const historyId = String(message.payload.history_id)
+        const text = String(message.payload.text)
+        const note: Note = { id: String(message.payload.message_id), historyId, text, time: String(message.payload.sent_at), status: 'sent', mine }
+        setPeople(current => {
+          const previous = current[peer.user_id]
+          return { ...current, [peer.user_id]: { ...previous, ...peer, friend: true, online: previous?.online ?? false,
+            lastMessageId: latestMessageId(previous?.lastMessageId, historyId),
+            lastMessage: BigInt(historyId) >= BigInt(previous?.lastMessageId ?? '0')
+              ? { history_id: historyId, sender_id: sender.user_id, text: Array.from(text).slice(0, 120).join('') } : previous?.lastMessage } }
+        })
         setMessages(current => {
           const previous = current[peer.user_id] ?? []
           return previous.some(item => item.id === note.id) ? current : { ...current, [peer.user_id]: [...previous, note] }
         })
+      } else if (message.type === 'CHAT_READ') {
+        applyRead(String(message.payload.peer_user_id), String(message.payload.read_through))
       } else if (message.type === 'BRIDGE_ERROR') {
         if (!leaving.current) setError(friendlyError(String(message.payload.code)))
       } else if (message.type === 'DISCONNECTED') {
@@ -91,12 +109,21 @@ export function useChat() {
   async function refreshFriends(account: User) {
     let after: string | null = null
     do {
-      const page: { users: User[]; last_message_ids?: Record<string, string>; next_after_user_id: string | null } = await connection.request('FRIEND_LIST', after ? { after_user_id: after } : {})
+      const page: { users: User[]; last_message_ids?: Record<string, string>;
+        conversations?: Record<string, { last_message: MessagePreview | null; read_through: string }>;
+        next_after_user_id: string | null } = await connection.request('FRIEND_LIST', after ? { after_user_id: after } : {})
       if (identity.current !== account) return
+      for (const person of page.users) readCursors.current[person.user_id] = latestMessageId(readCursors.current[person.user_id], page.conversations?.[person.user_id]?.read_through)
       setPeople(current => {
         const updated = { ...current }
-        for (const person of page.users) updated[person.user_id] = { ...person, online: current[person.user_id]?.online ?? false, friend: true,
-          lastMessageId: latestMessageId(current[person.user_id]?.lastMessageId, page.last_message_ids?.[person.user_id]) }
+        for (const person of page.users) {
+          const previous = current[person.user_id], summary = page.conversations?.[person.user_id]
+          const latest = page.last_message_ids?.[person.user_id]
+          updated[person.user_id] = { ...person, online: previous?.online ?? false, friend: true,
+            lastMessageId: latestMessageId(previous?.lastMessageId, latest),
+            lastMessage: summary && BigInt(latest ?? '0') >= BigInt(previous?.lastMessageId ?? '0') ? summary.last_message : previous?.lastMessage,
+            readThrough: latestMessageId(previous?.readThrough, readCursors.current[person.user_id]) }
+        }
         return updated
       })
       after = page.next_after_user_id
@@ -190,7 +217,7 @@ export function useChat() {
       if (identity.current !== account) return
       setMessages(current => {
         const previous = current[peerId] ?? [], known = new Set(previous.map(message => message.id))
-        const saved: Note[] = page.messages.filter(message => !known.has(message.message_id)).map(message => ({ id: message.message_id, text: message.text, time: message.sent_at, status: 'sent', mine: message.sender.user_id === account.user_id }))
+        const saved: Note[] = page.messages.filter(message => !known.has(message.message_id)).map(message => ({ id: message.message_id, historyId: message.history_id, text: message.text, time: message.sent_at, status: 'sent', mine: message.sender.user_id === account.user_id }))
         return { ...current, [peerId]: [...saved, ...previous] }
       })
       update({ loaded: true, loading: false, before: page.next_before, failed: false })
@@ -206,12 +233,29 @@ export function useChat() {
     try { await connection.request('PRIVATE_MESSAGE', { peer_user_id: peerId, text }); return true }
     catch (cause) { if (identity.current === account && !leaving.current) setError(cause instanceof Error ? cause.message : 'Chưa gửi được tin nhắn.'); return false }
   }
+  async function markRead(peerId: string, through: string) {
+    const account = identity.current
+    if (!account || BigInt(through) <= BigInt(readCursors.current[peerId] ?? '0')) return
+    const existing = markingRead.current.get(peerId)
+    if (existing) { existing.wanted = latestMessageId(existing.wanted, through); return }
+    const job = { wanted: through }
+    markingRead.current.set(peerId, job)
+    try {
+      while (identity.current === account && BigInt(job.wanted) > BigInt(readCursors.current[peerId] ?? '0')) {
+        const result = await connection.request<{ read_through: string }>('CHAT_MARK_READ', { peer_user_id: peerId, history_id: job.wanted })
+        if (identity.current !== account) return
+        applyRead(peerId, result.read_through)
+      }
+    } catch (cause) {
+      if (identity.current === account && !leaving.current) setError(cause instanceof Error ? cause.message : 'Chưa lưu được trạng thái đã đọc.')
+    } finally { if (markingRead.current.get(peerId) === job) markingRead.current.delete(peerId) }
+  }
 
   return { user, people: Object.values(people).sort((a, b) => {
     const first = BigInt(a.lastMessageId ?? '0'), second = BigInt(b.lastMessageId ?? '0')
     return first === second ? a.username.localeCompare(b.username) : first > second ? -1 : 1
   }), notes, messages, history,
     error, notice, loggingIn, loggingOut, refreshing, friendBusy, incoming, outgoing, searchResult, searching,
-    login, logout, refresh, searchUser, clearSearch, requestFriend, respondToFriend, sendNote, sendPrivate, loadHistory,
+    login, logout, refresh, searchUser, clearSearch, requestFriend, respondToFriend, sendNote, sendPrivate, loadHistory, markRead,
     clearError: () => setError(''), clearNotice: () => setNotice('') }
 }
