@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
-import { befriend } from './helpers'
+import { befriend, logout } from './helpers'
 
 async function login(page: Page, username: string, password = 'Chatapp123!') {
   await page.goto('/')
@@ -25,7 +25,7 @@ test('real login, live online/offline, session notes, search and logout', async 
   await befriend(page, bob, 'bob')
   const bobRow = page.getByRole('button', { name: 'Bob Đang online' })
   await expect(bobRow).toBeVisible()
-  await page.getByRole('button', { name: 'Cập nhật danh sách online', exact: true }).click()
+
   await expect(bobRow).toBeVisible()
   await page.getByLabel('Nội dung ghi chú').fill('Ý tưởng cho bài tập lớn: làm từng bước, kiểm tra thật kỹ. ✨')
   await page.getByRole('button', { name: 'Gửi ghi chú', exact: true }).click()
@@ -41,11 +41,11 @@ test('real login, live online/offline, session notes, search and logout', async 
   await bobRow.click()
   await expect(page.getByLabel('Nội dung tin nhắn')).toBeEnabled()
   await expect(page.getByRole('button', { name: 'Mời trò chuyện', exact: true })).toHaveCount(0)
-  await bob.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+  await logout(bob)
   await expect(bob.getByRole('button', { name: 'Đăng nhập', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Bob Hiện không online' })).toBeVisible()
   await page.getByRole('button', { name: 'Ghi chú của tôi Bạn' }).click()
-  await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+  await logout(page)
   await expect(page.getByRole('button', { name: 'Đăng nhập', exact: true })).toBeVisible()
   expect(errors).toEqual([])
   await context.close()
@@ -61,7 +61,7 @@ test('wrong credentials and duplicate login show useful errors', async ({ browse
   const duplicate = await context.newPage()
   await login(duplicate, 'charlie')
   await expect(duplicate.getByRole('alert')).toContainText('Tài khoản đang đăng nhập ở một nơi khác')
-  await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+  await logout(page)
   await context.close()
 })
 
@@ -82,7 +82,7 @@ test('mobile layout, note suggestions, emoji and keyboard send', async ({ page }
   await page.getByRole('button', { name: 'Nhóm chat', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Cùng nhau, sắp thôi.' })).toBeVisible()
   await page.getByRole('button', { name: 'Tài khoản của tôi', exact: true }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+  await logout(page)
   await expect(page.getByRole('button', { name: 'Đăng nhập', exact: true })).toBeVisible()
 })
 
@@ -107,7 +107,7 @@ test('lost connection returns to login and clears session notes', async ({ page 
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Ý tưởng hay, đừng để trôi.' })).toBeVisible()
   await expect(page.locator('.message-bubble')).toHaveCount(0)
-  await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+  await logout(page)
 })
 
 test('notes enforce UTF-8 byte limit and display HTML as text', async ({ page }) => {
@@ -120,7 +120,7 @@ test('notes enforce UTF-8 byte limit and display HTML as text', async ({ page })
   await page.getByRole('button', { name: 'Gửi ghi chú', exact: true }).click()
   await expect(page.locator('.message-bubble')).toHaveText(text)
   await expect(page.locator('.message-bubble img')).toHaveCount(0)
-  await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+  await logout(page)
 })
 
 test('selected filter stays readable when the operating system prefers dark mode', async ({ page }) => {
@@ -155,5 +155,5 @@ test('selected filter stays readable when the operating system prefers dark mode
   await all.click()
   await page.emulateMedia({ colorScheme: 'light' })
   await expect.poll(selectedContrast).toBeGreaterThanOrEqual(4.5)
-  await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+  await logout(page)
 })

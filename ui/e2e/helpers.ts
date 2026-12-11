@@ -22,3 +22,14 @@ export async function befriend(sender: Page, receiver: Page, username: string) {
   await receiver.getByRole('region', { name: 'Yêu cầu kết bạn mới' }).getByRole('button', { name: 'Chấp nhận kết bạn', exact: true }).click()
   await expect(receiver.getByRole('region', { name: 'Yêu cầu kết bạn mới' })).toHaveCount(0)
 }
+
+export async function logout(page: Page) {
+  const button = page.getByRole('button', { name: 'Đăng xuất', exact: true })
+  if (!await button.isVisible()) {
+    const account = page.getByRole('button', { name: 'Tài khoản của tôi', exact: true })
+    if (!await account.isVisible()) await page.getByRole('button', { name: 'Quay lại danh sách', exact: true }).click()
+    await account.click()
+  }
+  await button.click()
+  await expect(page.getByRole('button', { name: 'Đăng nhập', exact: true })).toBeVisible()
+}

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
-import { befriend, findUser, login } from './helpers'
+import { befriend, findUser, login, logout } from './helpers'
 
 test('find an offline username, persist the friend request, then send while offline and read after login', async ({ page, browser }) => {
   test.setTimeout(60000)
@@ -18,7 +18,7 @@ test('find an offline username, persist the friend request, then send while offl
     await expect(dialog).toContainText('Đã gửi yêu cầu')
     await page.reload()
     await login(page, 'charlie')
-    await page.getByRole('button', { name: 'Lời mời kết bạn (0)', exact: true }).click()
+    await page.getByRole('button', { name: 'Tìm bạn mới', exact: true }).click()
     await expect(page.getByRole('dialog')).toContainText('Đang chờ chấp nhận')
     await page.getByRole('button', { name: 'Đóng tìm bạn', exact: true }).click()
     await login(other, 'david')
@@ -28,7 +28,7 @@ test('find an offline username, persist the friend request, then send while offl
     await page.getByLabel('Nội dung tin nhắn').fill('Chào David 👋')
     await page.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click()
     await expect(other.locator('.message-row.received .message-bubble')).toHaveText('Chào David 👋')
-    await other.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+    await logout(other)
     await expect(page.getByRole('button', { name: 'David Hiện không online', exact: true })).toBeVisible()
     await expect(page.getByLabel('Nội dung tin nhắn')).toBeEnabled()
     await page.getByLabel('Nội dung tin nhắn').fill('Bạn offline vẫn nhận được tin này khi trở lại.')
@@ -40,7 +40,7 @@ test('find an offline username, persist the friend request, then send while offl
     await login(page, 'charlie')
     await page.getByRole('button', { name: 'David Hiện không online', exact: true }).click()
     await expect(page.locator('.message-bubble')).toHaveCount(2)
-    await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+    await logout(page)
     await login(fresh, 'david')
     await fresh.getByRole('button', { name: 'Charlie Hiện không online', exact: true }).click()
     await expect(fresh.locator('.message-row.received .message-bubble')).toHaveCount(2)
@@ -103,7 +103,7 @@ test('multiple friends can chat independently with separate drafts and correct o
     await expect(heidi.locator('.message-bubble')).toHaveCount(1)
     await page.getByRole('button', { name: /^Heidi Đang online/ }).click()
     await expect(page.getByLabel('Nội dung tin nhắn')).toHaveValue('Bản nháp cho Heidi')
-    await heidi.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+    await logout(heidi)
     const offline = page.getByRole('button', { name: 'Heidi Hiện không online', exact: true })
     await expect(offline).toBeVisible()
     await page.getByRole('radio', { name: /^Online/ }).click()
@@ -123,7 +123,7 @@ test('mobile users can accept a friendship and send while a friend is offline', 
     await befriend(page, other, 'bob')
     await page.getByRole('button', { name: /^Bob Đang online/ }).click()
     await other.getByRole('button', { name: 'Tài khoản của tôi', exact: true }).click()
-    await other.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+    await logout(other)
     await expect(page.getByLabel('Nội dung tin nhắn')).toBeEnabled()
     await page.getByLabel('Nội dung tin nhắn').fill('Tin nhắn mobile lúc bạn offline 👋\nDòng thứ hai.')
     await page.getByLabel('Nội dung tin nhắn').press('Enter')
@@ -144,7 +144,7 @@ test('saved friend messages load older pages and follow the account to a new bro
   try {
     await login(page, 'eve'); await login(receiver, 'frank'); await befriend(page, receiver, 'frank')
     await page.getByRole('button', { name: /^Frank Đang online/ }).click()
-    await receiver.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+    await logout(receiver)
     for (const [index, text] of texts.entries()) {
       await page.getByLabel('Nội dung tin nhắn').fill(text)
       await page.getByRole('button', { name: 'Gửi tin nhắn', exact: true }).click()
@@ -156,7 +156,7 @@ test('saved friend messages load older pages and follow the account to a new bro
     await page.getByRole('button', { name: 'Xem tin nhắn cũ hơn', exact: true }).click()
     await expect(page.locator('.message-bubble')).toHaveCount(22)
     expect(await page.locator('.message-bubble').allTextContents()).toEqual(texts)
-    await page.getByRole('button', { name: 'Đăng xuất', exact: true }).click()
+    await logout(page)
     await login(fresh, 'eve')
     await fresh.getByRole('button', { name: 'Frank Hiện không online', exact: true }).click()
     await expect(fresh.locator('.message-bubble')).toHaveCount(20)

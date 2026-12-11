@@ -11,12 +11,15 @@ Chức năng hiện hoạt động:
 
 - Đăng nhập bằng tài khoản SQLite của server C++, hiện/ẩn mật khẩu, lỗi đăng nhập.
 - Danh sách online ban đầu và cập nhật USER_ONLINE/USER_OFFLINE theo thời gian thực.
-- Lọc online, tìm username, làm mới danh sách và xem trạng thái từng người.
+- Lọc qua tab Online, tìm username và xem trạng thái từng người; online cập nhật tự động.
 - Ghi chú cá nhân: gửi ECHO tới server, hiển thị kết quả, trạng thái đang gửi/lỗi,
   tìm nội dung, emoji, Enter gửi và Shift+Enter xuống dòng.
 - Đăng xuất, xử lý mất kết nối và xoá ghi chú khỏi bộ nhớ khi phiên kết thúc.
 - Tìm người mới bằng username như @bob, gửi/chấp nhận/từ chối kết bạn.
 - Yêu cầu nhận được hiện trên banner và trong cửa sổ Tìm bạn mới, giữ khi offline.
+- Thanh bên chỉ còn Tin nhắn, Nhóm chat và Tài khoản của tôi. Tìm/yêu cầu kết bạn
+  cùng truy cập bằng Tìm bạn mới; đăng xuất trong Tài khoản của tôi. Bảng thông tin
+  cuộc trò chuyện không có khung Đang đăng nhập hoặc nút đăng xuất lặp lại.
 - Bạn bè gửi tin trực tiếp, kể cả khi người kia offline, không có lời mời mở chat.
 - Chuyển nhiều người, bản nháp riêng, emoji, tìm lịch sử và tải thêm tin cũ.
 - Cuộc trò chuyện với bạn bè được sắp theo tin gửi/nhận gần nhất, mới nhất ở đầu.
