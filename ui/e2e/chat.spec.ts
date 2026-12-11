@@ -80,7 +80,7 @@ test('mobile layout, note suggestions, emoji and keyboard send', async ({ page }
   await page.screenshot({ path: 'artifacts/mobile.png', fullPage: true })
   await page.getByRole('button', { name: 'Quay lại danh sách', exact: true }).click()
   await page.getByRole('button', { name: 'Nhóm chat', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Cùng nhau, sắp thôi.' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Chưa có nhóm chat' })).toBeVisible()
   await page.getByRole('button', { name: 'Tài khoản của tôi', exact: true }).click()
   await logout(page)
   await expect(page.getByRole('button', { name: 'Đăng nhập', exact: true })).toBeVisible()

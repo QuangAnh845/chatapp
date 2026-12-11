@@ -261,6 +261,31 @@
 .footer-connection { display: flex; align-items: center; gap: 6px; margin-left: auto; color: #99acb0; }
 .footer-connection .status-dot { width: 5px; height: 5px; }
 
+/* Groups */
+.message-sender { color: #526887; font-size: 11px; font-weight: 600; margin: 0 0 5px 3px; }
+.group-dialog { width: min(560px, calc(100vw - 32px)); }
+.group-dialog-symbol { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 16px; background: #eff0ff; color: #7164bd; margin-bottom: 18px; }
+.group-dialog h2 { overflow-wrap: anywhere; padding-right: 20px; }
+.group-create-form { display: flex; flex-direction: column; gap: 12px; margin-top: 25px; }
+.group-create-form label { color: #34486b; font-size: 13px; font-weight: 600; }
+.group-create-form input, .group-friend-search { width: 100%; background: #f5f7fb; border: 1px solid #e1e8f2; border-radius: 10px; padding: 12px 14px; color: #34486b; font-size: 13px; }
+.group-create-form input:focus, .group-friend-search:focus { outline: 2px solid #bfd2ff; outline-offset: 2px; }
+.group-create-form small { color: #6b7e9c; font-size: 11px; }
+.group-create-form .friend-error { color: #b33a52; }
+.group-create-form button { align-self: flex-end; }
+.group-dialog .group-helper { font-size: 12px; line-height: 1.7; color: #667b99; }
+.group-member-list { max-height: 220px; overflow-y: auto; }
+.group-invite-list { max-height: 230px; overflow-y: auto; margin-top: 10px; }
+.group-owner { color: #7164bd; background: #f1effb; border-radius: 6px; padding: 5px 8px; font-size: 10px; white-space: nowrap; }
+.group-leave-section { padding-top: 22px; margin-top: 24px; border-top: 1px solid #e5ebf5; }
+.group-leave-section p { font-size: 12px; color: #9c4353; line-height: 1.8; }
+.group-leave-section .friend-request-actions { justify-content: flex-end; margin-top: 15px; }
+.group-manage-action { margin-bottom: 22px; }
+.group-loading { color: #667b99; font-size: 12px; }
+.header-name { min-width: 0; }
+.header-name h2, .detail-profile h2 { overflow-wrap: anywhere; }
+.header-name h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* About */
 .about-dialog { width: min(420px, calc(100vw - 36px)); margin: auto; padding: 30px; border: 1px solid #e3eaf4; border-radius: 18px; box-shadow: 0 15px 80px #20314d26; color: #6b7e9c; }
 .about-dialog::backdrop { background: #162a4640; }

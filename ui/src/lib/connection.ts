@@ -14,7 +14,7 @@ const errorMessages: Record<string, string> = {
   ALREADY_ONLINE: 'Tài khoản đang đăng nhập ở một nơi khác. Hãy đăng xuất ở đó trước.',
   ALREADY_AUTHENTICATED: 'Bạn đã đăng nhập trong cửa sổ này.',
   AUTH_IN_PROGRESS: 'Đang kiểm tra tài khoản. Vui lòng đợi một chút.',
-  LIMIT_EXCEEDED: 'Có nhiều người đang kết nối. Vui lòng thử lại sau.',
+  LIMIT_EXCEEDED: 'Đã đạt giới hạn nhóm, thành viên, lời mời hoặc yêu cầu. Vui lòng thử lại sau.',
   UNAUTHENTICATED: 'Phiên đăng nhập đã kết thúc. Vui lòng đăng nhập lại.',
   TCP_UNAVAILABLE: 'Chưa kết nối được máy chủ chat. Hãy kiểm tra máy chủ rồi thử lại.',
   NOT_IMPLEMENTED: 'Tính năng này sẽ có trong phiên bản tiếp theo.',
@@ -22,10 +22,12 @@ const errorMessages: Record<string, string> = {
   INTERNAL_ERROR: 'Chưa thể xử lý yêu cầu lúc này. Vui lòng thử lại.',
   ALREADY_FRIENDS: 'Hai bạn đã là bạn bè. Bạn có thể nhắn tin ngay.',
   ALREADY_REQUESTED: 'Đã có yêu cầu kết bạn giữa hai người. Hãy xem danh sách lời mời.',
-  NOT_FRIENDS: 'Hai người cần kết bạn trước khi gửi tin nhắn.',
+  NOT_FRIENDS: 'Hai người cần kết bạn trước khi nhắn riêng hoặc mời vào nhóm.',
+  ALREADY_MEMBER: 'Người này đã là thành viên của nhóm.',
+  ALREADY_INVITED: 'Người này đã có lời mời tham gia nhóm đang chờ.',
   USER_OFFLINE: 'Người dùng hiện không online. Bạn có thể mời lại khi họ kết nối.',
   SELF_TARGET: 'Bạn có thể dùng Ghi chú của tôi để nhắn cho chính mình.',
-  NOT_FOUND: 'Không tìm thấy người dùng hoặc yêu cầu kết bạn này.',
+  NOT_FOUND: 'Không tìm thấy người dùng, nhóm hoặc lời mời này.',
   REQUEST_EXPIRED: 'Lời mời đã hết hạn. Bạn có thể gửi một lời mời mới.',
   FORBIDDEN: 'Bạn không có quyền xử lý yêu cầu này.',
   INVALID_STATE: 'Trạng thái cuộc trò chuyện đã thay đổi. Vui lòng thử lại.',
@@ -129,7 +131,7 @@ export class ChatConnection {
         this.pending.delete(requestId)
         reject(new Error('Chờ phản hồi quá lâu. Hãy kết nối lại rồi thử lại.'))
         // An ambiguous state-changing timeout must not retain a hidden server session.
-        if (['LOGIN', 'LOGOUT', 'FRIEND_REQUEST', 'FRIEND_RESPOND', 'PRIVATE_MESSAGE'].includes(type)) {
+        if (['LOGIN', 'LOGOUT', 'FRIEND_REQUEST', 'FRIEND_RESPOND', 'PRIVATE_MESSAGE', 'GROUP_CREATE', 'GROUP_INVITE', 'GROUP_INVITE_ACCEPT', 'GROUP_INVITE_REJECT', 'GROUP_LEAVE', 'GROUP_MESSAGE'].includes(type)) {
           this.ready = false
           this.socket?.close()
         }

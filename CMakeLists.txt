@@ -107,6 +107,6 @@ if(BUILD_TESTING)
     set_tests_properties(history_integration PROPERTIES TIMEOUT 60)
     add_test(NAME groups_integration
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/groups_integration.py
-            --server $<TARGET_FILE:chat_server> --seed $<TARGET_FILE:seed_users>)
+            --server $<TARGET_FILE:chat_server> --seed $<TARGET_FILE:seed_users> --client $<TARGET_FILE:chat_client>)
     set_tests_properties(groups_integration PROPERTIES TIMEOUT 60)
 endif()

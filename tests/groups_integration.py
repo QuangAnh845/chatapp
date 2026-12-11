@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Group membership, offline persistence, authorization and shared activity ordering."""
 import argparse
+import json
+import queue
 import sqlite3
+import subprocess
+import threading
 import unittest
 from pathlib import Path
 from server_case import ChatServerTests
@@ -128,10 +132,63 @@ class GroupTests(ChatServerTests):
         for index in range(16): self.group(a, f"Group {index}")
         self.denied(a, "GROUP_CREATE", {"name": "Too many"}, "LIMIT_EXCEEDED")
 
+    def test_failed_activity_write_rolls_back_message_and_never_emits_event(self):
+        a, b = self.peer("alice"), self.peer("bob")
+        group = self.group(a)["group_id"]; self.join(a, b, group)
+        with sqlite3.connect(self.db) as db:
+            db.execute("CREATE TRIGGER fail_group_activity BEFORE INSERT ON message_activity WHEN NEW.group_seq IS NOT NULL BEGIN SELECT RAISE(ABORT,'test'); END")
+        self.denied(a, "GROUP_MESSAGE", {"group_id": group, "text": "Must roll back"}, "INTERNAL_ERROR")
+        self.assertTrue(a.quiet("GROUP_MESSAGE")); self.assertTrue(b.quiet("GROUP_MESSAGE"))
+        self.assertEqual(self.result(a.call("GROUP_HISTORY", {"group_id": group}))["messages"], [])
+        with sqlite3.connect(self.db) as db:
+            db.execute("DROP TRIGGER fail_group_activity")
+        self.result(a.call("GROUP_MESSAGE", {"group_id": group, "text": "Real sender", "sender_id": b.user["user_id"]}))
+        self.assertEqual(b.event("GROUP_MESSAGE")["sender"], a.user)
+
+    def test_terminal_group_commands_and_offline_invitation(self):
+        a, b = self.peer("alice"), self.peer("bob")
+        self.start_chat(a, b); a.close(); b.close()
+        cli = subprocess.Popen([self.CLIENT, "127.0.0.1", str(self.port)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, encoding="utf-8", bufsize=1)
+        output = queue.Queue()
+        reader = threading.Thread(target=lambda: [output.put(line) for line in cli.stdout], daemon=True); reader.start()
+        def command(text):
+            cli.stdin.write(text + "\n"); cli.stdin.flush()
+        def wait(operation):
+            while True:
+                line = output.get(timeout=5)
+                if "{" not in line: continue
+                try: message = json.loads(line[line.index("{"):])
+                except json.JSONDecodeError: continue
+                if message.get("type") == "ERROR": self.fail(str(message))
+                if message.get("payload", {}).get("operation") == operation: return self.result(message)
+        try:
+            command("/login alice"); command("Chatapp123!"); wait("LOGIN")
+            command("/gcreate CLI group 👋"); group = wait("GROUP_CREATE")["group"]["group_id"]
+            command("/groups"); self.assertEqual(wait("GROUP_LIST")["groups"][0]["group_id"], group)
+            command("/gmembers " + group); self.assertEqual(len(wait("GROUP_MEMBERS")["members"]), 1)
+            command("/find @bob"); wait("USER_SEARCH")
+            command("/ginvite " + group + " @bob"); invitation = wait("GROUP_INVITE")["invite_id"]
+            b = self.peer("bob")
+            self.result(b.call("GROUP_INVITE_ACCEPT", {"invite_id": invitation}))
+            command("/gmsg " + group + " CLI saved message"); wait("GROUP_MESSAGE")
+            command("/ghistory " + group); self.assertEqual(wait("GROUP_HISTORY")["messages"][0]["text"], "CLI saved message")
+            second = self.group(b, "Bob group")["group_id"]
+            invitation = self.invite(b, a, second)
+            command("/ginvites"); self.assertEqual(wait("GROUP_INVITES")["invites"][0]["invite_id"], invitation)
+            command("/greject " + invitation); wait("GROUP_INVITE_REJECT")
+            invitation = self.invite(b, a, second)
+            command("/gaccept " + invitation); wait("GROUP_INVITE_ACCEPT")
+            command("/gleave " + group); wait("GROUP_LEAVE")
+            command("/logout"); wait("LOGOUT"); self.assertEqual(cli.wait(timeout=5), 0)
+        finally:
+            if cli.poll() is None: cli.terminate(); cli.wait(timeout=5)
+            reader.join(timeout=2); cli.stdin.close(); cli.stdout.close()
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--server", required=True); parser.add_argument("--seed", required=True)
+    parser.add_argument("--server", required=True); parser.add_argument("--seed", required=True); parser.add_argument("--client", required=True)
     args, remaining = parser.parse_known_args()
-    GroupTests.SERVER, GroupTests.SEED = (str(Path(value).resolve()) for value in (args.server, args.seed))
+    GroupTests.SERVER, GroupTests.SEED, GroupTests.CLIENT = (str(Path(value).resolve()) for value in (args.server, args.seed, args.client))
     unittest.main(argv=[__file__, *remaining], verbosity=2)

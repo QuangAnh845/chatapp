@@ -8,6 +8,7 @@ import { GlassTabs } from '@/components/liquid-glass/glass-tabs'
 import { GlassIconButton } from '@/components/glass-icon-button'
 import type { User } from '@/lib/connection'
 import { useChat, type Note } from '@/hooks/use-chat'
+import { CreateGroupDialog, GroupDialog } from '@/components/group-dialog'
 
 type Chat = ReturnType<typeof useChat>
 type View = 'all' | 'online' | 'groups'
@@ -81,6 +82,7 @@ function Login({ chat }: { chat: Chat }) {
 
 function Message({ note, privateChat = false }: { note: Note; privateChat?: boolean }) {
   return <article className={`message-row ${note.mine === false ? 'received' : ''} ${note.status === 'failed' ? 'failed' : ''}`}>
+    {note.mine === false && note.sender && <span className="message-sender">{displayName(note.sender.username)}</span>}
     <div className="message-bubble">{note.text}</div>
     <div className="message-meta"><time dateTime={note.time} title={new Date(note.time).toLocaleString('vi-VN')}>{privateChat && new Date(note.time).toDateString() !== new Date().toDateString() ? `${new Date(note.time).toLocaleDateString('vi-VN')} · ` : ''}{clock(note.time)}</time>
       {note.mine === false ? null : note.status === 'sending' ? <span>Đang gửi…</span> : note.status === 'failed' ? <span>Chưa gửi được</span> : privateChat ? <Check aria-label="Đã lưu tin nhắn" /> : <CheckCheck aria-label="Đã nhận lại ghi chú" />}
@@ -127,6 +129,8 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
   const [messageQuery, setMessageQuery] = useState('')
   const [about, setAbout] = useState(false)
   const [friendsOpen, setFriendsOpen] = useState(false)
+  const [creatingGroup, setCreatingGroup] = useState(false)
+  const [managingGroup, setManagingGroup] = useState(false)
   const [viewportWidth, setViewportWidth] = useState(window.innerWidth)
   const [pageActive, setPageActive] = useState(() => document.visibilityState === 'visible' && document.hasFocus())
   const [bottomVisible, setBottomVisible] = useState(false)
@@ -139,20 +143,35 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
   const draft = drafts[selected] ?? ''
   const setDraft = (value: string) => setDrafts(current => ({ ...current, [selected]: value }))
   const person = chat.people.find(item => item.user_id === selected)
-  const title = self ? 'Ghi chú của tôi' : displayName(person?.username ?? 'Người dùng')
+  const group = chat.groups.find(item => `group:${item.group_id}` === selected)
+  const groupId = group?.group_id
+  const title = self ? 'Ghi chú của tôi' : group ? group.name : displayName(person?.username ?? 'Người dùng')
   const onlineCount = chat.people.filter(item => item.friend && item.online).length
   const people = chat.people.filter(person => person.friend && person.username.toLowerCase().includes(query.replace(/^@/, '').toLowerCase()) && (view !== 'online' || person.online))
-  const currentMessages = self ? chat.notes : chat.messages[selected] ?? []
+  const visibleGroups = chat.groups.filter(group => group.name.toLowerCase().includes(query.toLowerCase()))
+  const conversations = [
+    ...(view === 'groups' ? [] : people.map(person => ({ id: person.user_id, activity: person.activityId ?? person.lastMessageId ?? '0', person, group: undefined }))),
+    ...(view === 'online' ? [] : visibleGroups.map(group => ({ id: `group:${group.group_id}`, activity: group.activity_id, person: undefined, group }))),
+  ].sort((a, b) => BigInt(a.activity) === BigInt(b.activity)
+    ? (a.person?.username ?? a.group!.name).localeCompare(b.person?.username ?? b.group!.name) || a.id.localeCompare(b.id)
+    : BigInt(a.activity) > BigInt(b.activity) ? -1 : 1)
+  const currentMessages = self ? chat.notes : group ? chat.groupMessages[group.group_id] ?? [] : chat.messages[selected] ?? []
   const notes = currentMessages.filter(note => note.text.toLowerCase().includes(messageQuery.toLowerCase()))
-  const canWrite = self || Boolean(person?.friend)
+  const canWrite = self || Boolean(person?.friend) || Boolean(group)
   const byteCount = new TextEncoder().encode(draft).length
-  const history = chat.history[selected]
+  const history = group ? chat.groupHistory[group.group_id] : chat.history[selected]
+  const latestId = group ? group.last_message?.history_id : person?.lastMessageId
+  const readThrough = group ? group.read_through : person?.readThrough
   const lastVisibleId = currentMessages.at(-1)?.historyId
-  const conversationVisible = !self && (viewportWidth > 720 || mobileConversation) && !about && !friendsOpen && !searchMessages &&
+  const conversationVisible = !self && (viewportWidth > 720 || mobileConversation) && !about && !friendsOpen && !creatingGroup && !managingGroup && !searchMessages &&
     !(details && viewportWidth < 1280) && pageActive
 
   useEffect(() => { messagesEnd.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [currentMessages.at(-1)?.id, selected])
-  useEffect(() => { if (selected !== 'self') void chat.loadHistory(selected) }, [selected])
+  useEffect(() => {
+    if (groupId) void chat.loadGroupHistory(groupId)
+    else if (selected !== 'self' && !selected.startsWith('group:')) void chat.loadHistory(selected)
+  }, [selected, groupId])
+  useEffect(() => { if (selected.startsWith('group:') && !group) { setSelected('self'); setManagingGroup(false) } }, [selected, group])
   useEffect(() => { if (about) aboutDialog.current?.showModal(); else aboutDialog.current?.close() }, [about])
   useEffect(() => {
     const active = () => setPageActive(document.visibilityState === 'visible' && document.hasFocus())
@@ -173,10 +192,13 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
   }, [])
   useEffect(() => {
     if (!conversationVisible || document.visibilityState !== 'visible' || !document.hasFocus() ||
-        !history?.loaded || !lastVisibleId || lastVisibleId !== person?.lastMessageId) return
+        !history?.loaded || !lastVisibleId || lastVisibleId !== latestId) return
     const end = messagesEnd.current?.getBoundingClientRect(), panel = historyPanel.current?.getBoundingClientRect()
-    if (end && panel && end.top >= panel.top && end.bottom <= panel.bottom) void chat.markRead(selected, lastVisibleId)
-  }, [conversationVisible, bottomVisible, history?.loaded, lastVisibleId, person?.lastMessageId, person?.readThrough, selected])
+    if (end && panel && end.top >= panel.top && end.bottom <= panel.bottom) {
+      if (groupId) void chat.markGroupRead(groupId, lastVisibleId)
+      else void chat.markRead(selected, lastVisibleId)
+    }
+  }, [conversationVisible, bottomVisible, history?.loaded, lastVisibleId, latestId, readThrough, selected])
 
   function select(id: string) {
     setSelected(id)
@@ -188,13 +210,14 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
   async function send() {
     if (!canWrite || !draft.trim() || byteCount > 4096 || sendingRef.current) return
     const text = draft.trim()
+    const target = selected
     sendingRef.current = true
     setSending(true)
     setDraft('')
     setEmojiOpen(false)
     try {
       if (self) await chat.sendNote(text)
-      else if (!await chat.sendPrivate(selected, text)) setDraft(text)
+      else if (!await (groupId ? chat.sendGroup(groupId, text) : chat.sendPrivate(target, text))) setDrafts(current => ({ ...current, [target]: text }))
     } finally {
       sendingRef.current = false
       setSending(false)
@@ -207,6 +230,10 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
         <div className="invitation-summary"><Avatar name={chat.incoming[0].from_user.username} /><div><strong>{displayName(chat.incoming[0].from_user.username)} muốn kết bạn với bạn</strong><p>Kết bạn để nhắn tin bất cứ lúc nào.</p></div></div>
         <div className="friend-request-actions"><GlassButton size="sm" material="tinted" className="bg-slate-100 text-slate-500" disabled={chat.friendBusy} onClick={() => void chat.respondToFriend(chat.incoming[0].friend_request_id, false)}>Từ chối</GlassButton><GlassButton size="sm" material="tinted" className="bg-blue-600 text-white" disabled={chat.friendBusy} onClick={() => void chat.respondToFriend(chat.incoming[0].friend_request_id, true)}>Chấp nhận kết bạn</GlassButton></div>
       </section>}
+      {!chat.incoming[0] && chat.groupInvites[0] && <section className="friend-notification" aria-label="Lời mời tham gia nhóm">
+        <div className="invitation-summary"><span className="avatar blue"><UsersRound /></span><div><strong>{displayName(chat.groupInvites[0].invited_by.username)} mời bạn vào {chat.groupInvites[0].group.name}</strong><p>{chat.groupInvites.length > 1 ? `Còn ${chat.groupInvites.length - 1} lời mời khác đang chờ.` : 'Tham gia để trò chuyện cùng mọi người.'}</p></div></div>
+        <div className="friend-request-actions"><GlassButton size="sm" material="tinted" className="bg-slate-100 text-slate-500" disabled={chat.groupBusy} onClick={() => void chat.respondToGroup(chat.groupInvites[0].invite_id, false)}>Từ chối</GlassButton><GlassButton size="sm" material="tinted" className="bg-blue-600 text-white" disabled={chat.groupBusy} onClick={async () => { const joined = await chat.respondToGroup(chat.groupInvites[0].invite_id, true); if (joined) { setView('groups'); select(`group:${joined.group_id}`) } }}>Tham gia nhóm</GlassButton></div>
+      </section>}
       <nav className="navigation-rail" aria-label="Điều hướng chính">
         <Brand compact />
         <div className="rail-links">
@@ -218,19 +245,31 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
 
       <aside className="conversation-list" aria-label="Danh sách trò chuyện">
         <div className="list-heading"><h1>{view === 'groups' ? 'Nhóm chat' : 'Tin nhắn'}<span>.</span></h1>
-          <GlassIconButton label="Tìm bạn mới" onClick={() => { chat.clearSearch(); setFriendsOpen(true) }} icon={<PencilLine />} />
+          <GlassIconButton label={view === 'groups' ? 'Tạo nhóm mới' : 'Tìm bạn mới'} onClick={() => { chat.clearError(); if (view === 'groups') setCreatingGroup(true); else { chat.clearSearch(); setFriendsOpen(true) } }} icon={<PencilLine />} />
         </div>
-        <div className="list-search"><Search /><input ref={searchInput} aria-label="Tìm người dùng" placeholder="Tìm trong bạn bè…" value={query} onChange={event => setQuery(event.target.value)} />{query && <GlassIconButton size="sm" label="Xóa tìm kiếm" onClick={() => setQuery('')} icon={<X />} />}</div>
+        <div className="list-search"><Search /><input ref={searchInput} aria-label={view === 'groups' ? 'Tìm nhóm chat' : 'Tìm người dùng'} placeholder={view === 'groups' ? 'Tìm nhóm chat…' : 'Tìm cuộc trò chuyện…'} value={query} onChange={event => setQuery(event.target.value)} />{query && <GlassIconButton size="sm" label="Xóa tìm kiếm" onClick={() => setQuery('')} icon={<X />} />}</div>
         {view !== 'groups' && <div className="list-tabs"><GlassTabs<View> aria-label="Lọc cuộc trò chuyện" value={view} onValueChange={setView} options={[{ value: 'all', label: 'Tất cả' }, { value: 'online', label: <span className="online-tab"><span />Online <span className="tab-count">{onlineCount}</span></span> }]} highlightClassName="bg-white" className="bg-slate-100/80" /></div>}
         <div className="list-section-label"><span>{view === 'groups' ? 'KHÔNG GIAN CHUNG' : 'CUỘC TRÒ CHUYỆN'}</span></div>
         <div className="conversation-items">
-          {view === 'groups' ? <div className="list-empty"><UsersRound /><h3>Cùng nhau, sắp thôi.</h3><p>Tính năng tạo và tham gia nhóm sẽ có trong phiên bản tiếp theo.</p></div> : <>
+          <>
             {view === 'all' && (!query || 'ghi chú của tôi'.includes(query.toLowerCase()) || chat.user.username.includes(query.toLowerCase())) && <button className={`conversation-item ${self ? 'selected' : ''}`} onClick={() => select('self')} aria-pressed={self}>
               <Avatar name={chat.user.username} self />
               <span className="conversation-copy"><span className="conversation-name">Ghi chú của tôi <span className="you-label">Bạn</span></span><span className="conversation-preview">{chat.notes.at(-1)?.text ?? 'Một nơi dành cho ý tưởng của bạn'}</span></span>
               {chat.notes.length > 0 && <time>{clock(chat.notes.at(-1)!.time)}</time>}
             </button>}
-            {people.map(person => {
+            {conversations.map(entry => {
+              if (entry.group) {
+                const group = entry.group, preview = group.last_message
+                const mine = preview?.sender.user_id === chat.user.user_id
+                const unread = Boolean(preview && !mine && BigInt(preview.history_id) > BigInt(group.read_through))
+                const prefix = preview ? mine ? 'Bạn: ' : `${displayName(preview.sender.username)}: ` : ''
+                return <button key={entry.id} className={`conversation-item ${selected === entry.id ? 'selected' : ''}`} data-unread={unread || undefined}
+                  aria-label={`Nhóm ${group.name}`} aria-description={preview ? `${unread ? 'Tin nhắn chưa đọc. ' : ''}${prefix}${preview.text}` : `${group.member_count} thành viên`}
+                  onClick={() => select(entry.id)} aria-pressed={selected === entry.id}>
+                  <span className="avatar lilac"><UsersRound /></span><span className="conversation-copy"><span className="conversation-name">{group.name}</span>{preview && <span className="conversation-preview">{prefix}{preview.text}</span>}</span>
+                </button>
+              }
+              const person = entry.person!
               const preview = person.lastMessage
               const mine = preview?.sender_id === chat.user.user_id
               const unread = Boolean(preview && !mine && BigInt(preview.history_id) > BigInt(person.readThrough ?? '0'))
@@ -244,8 +283,8 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
                 </span>
               </button>
             })}
-            {people.length === 0 && <div className="list-empty subtle"><span className="empty-dot-grid">{query ? <Search /> : <UsersRound />}</span><p>{query ? 'Chưa tìm thấy người dùng này.' : view === 'online' ? 'Chưa có bạn bè đang online.' : 'Tìm bạn bằng @username để bắt đầu kết nối.'}</p></div>}
-          </>}
+            {conversations.length === 0 && <div className="list-empty subtle"><span className="empty-dot-grid">{query ? <Search /> : <UsersRound />}</span>{view === 'groups' && !query && <h3>Chưa có nhóm chat</h3>}<p>{query ? 'Chưa tìm thấy cuộc trò chuyện này.' : view === 'groups' ? 'Tạo nhóm hoặc chấp nhận lời mời để trò chuyện cùng bạn bè.' : view === 'online' ? 'Chưa có bạn bè đang online.' : 'Tìm bạn bằng @username để bắt đầu kết nối.'}</p>{view === 'groups' && !query && <GlassButton size="sm" material="tinted" className="bg-blue-600 text-white" onClick={() => { chat.clearError(); setCreatingGroup(true) }}>Tạo nhóm</GlassButton>}</div>}
+          </>
         </div>
         <div className="list-footer"><span className="status-dot" /><span>Đã kết nối</span><span className="list-footer-account">@{chat.user.username}</span></div>
       </aside>
@@ -253,11 +292,11 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
       <main className="conversation-panel" aria-label="Nội dung trò chuyện">
         <header className="conversation-header">
           <GlassIconButton className="mobile-back" label="Quay lại danh sách" onClick={() => setMobileConversation(false)} icon={<ArrowLeft />} />
-          <Avatar name={self ? chat.user.username : person?.username ?? '?'} size="header-avatar" self={self} online={!self && person?.online} />
-          <div className="header-name"><h2>{title}{self && <span className="self-badge"><LockKeyhole /> Chỉ mình tôi</span>}</h2><p>{self ? 'Giữ lại những điều bạn không muốn quên' : person?.online ? 'Đang online' : 'Hiện không online'}</p></div>
+          {group ? <span className="avatar lilac header-avatar"><UsersRound /></span> : <Avatar name={self ? chat.user.username : person?.username ?? '?'} size="header-avatar" self={self} online={!self && person?.online} />}
+          <div className="header-name"><h2>{title}{self && <span className="self-badge"><LockKeyhole /> Chỉ mình tôi</span>}</h2><p>{group ? `${group.member_count} thành viên` : self ? 'Giữ lại những điều bạn không muốn quên' : person?.online ? 'Đang online' : 'Hiện không online'}</p></div>
           <div className="header-actions">
             <GlassIconButton label={self ? 'Tìm trong ghi chú' : 'Tìm trong cuộc trò chuyện'} disabled={currentMessages.length === 0} active={searchMessages} onClick={() => setSearchMessages(!searchMessages)} icon={<Search />} />
-            <GlassIconButton label="Thông tin cuộc trò chuyện" active={details} onClick={() => setDetails(!details)} icon={<Info />} />
+            <GlassIconButton label={group ? 'Thông tin nhóm' : 'Thông tin cuộc trò chuyện'} active={group ? managingGroup : details} onClick={() => { if (group) { chat.clearError(); setManagingGroup(true) } else setDetails(!details) }} icon={<Info />} />
           </div>
         </header>
         {searchMessages && <div className="message-search"><Search /><input aria-label="Nội dung cần tìm" placeholder={self ? 'Tìm trong ghi chú của bạn…' : 'Tìm trong cuộc trò chuyện…'} value={messageQuery} onChange={event => setMessageQuery(event.target.value)} autoFocus /><GlassIconButton size="sm" label={self ? 'Đóng tìm kiếm ghi chú' : 'Đóng tìm kiếm cuộc trò chuyện'} onClick={() => { setSearchMessages(false); setMessageQuery('') }} icon={<X />} /></div>}
@@ -265,7 +304,7 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
         {chat.notice && <div className="chat-notice" role="status"><Info /><span>{chat.notice}</span><GlassIconButton size="sm" label="Đóng trạng thái trò chuyện" onClick={chat.clearNotice} icon={<X />} /></div>}
         <section ref={historyPanel} className="message-history" aria-label="Tin nhắn" aria-live="polite">
           {!self && (history?.loading || history?.failed || history?.before) && <div className="history-toolbar">
-            {history.loading ? <span role="status">Đang tải tin nhắn…</span> : <GlassButton size="sm" material="tinted" className="bg-slate-100 text-slate-600" onClick={() => void chat.loadHistory(selected, Boolean(history.before))}>{history.failed ? 'Tải lại lịch sử' : 'Xem tin nhắn cũ hơn'}</GlassButton>}
+            {history.loading ? <span role="status">Đang tải tin nhắn…</span> : <GlassButton size="sm" material="tinted" className="bg-slate-100 text-slate-600" onClick={() => void (groupId ? chat.loadGroupHistory(groupId, Boolean(history.before)) : chat.loadHistory(selected, Boolean(history.before)))}>{history.failed ? 'Tải lại lịch sử' : 'Xem tin nhắn cũ hơn'}</GlassButton>}
           </div>}
           {currentMessages.length > 0 ? <>
             <div className="date-divider"><span />{self ? 'Hôm nay' : 'Lịch sử trò chuyện'}<span /></div>
@@ -275,7 +314,7 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
             <div className="welcome-illustration"><span className="welcome-orbit" /><span className="welcome-note"><NotebookPen /></span><span className="welcome-mini-icon"><Sparkles /></span><span className="welcome-tiny-star">✦</span></div>
             <span className="welcome-kicker">{self ? 'MỘT GÓC NHỎ CỦA RIÊNG BẠN' : 'MỘT KẾT NỐI MỚI'}</span>
             <h2>{self ? 'Ý tưởng hay, đừng để trôi.' : `Gửi một lời chào tới ${title}.`}</h2>
-            <p>{self ? <>Một dòng ghi chú, một việc cần làm, hay một ý tưởng bất chợt.<br />Bắt đầu bằng điều bạn đang nghĩ.</> : <>Gửi lời chào đầu tiên tới người bạn của bạn.<br />Tin nhắn vẫn được lưu khi {title} offline.</>}</p>
+            <p>{self ? <>Một dòng ghi chú, một việc cần làm, hay một ý tưởng bất chợt.<br />Bắt đầu bằng điều bạn đang nghĩ.</> : group ? <>Mời bạn bè trong phần Thông tin nhóm.<br />Tin nhắn được lưu để mọi thành viên đọc khi trở lại.</> : <>Gửi lời chào đầu tiên tới người bạn của bạn.<br />Tin nhắn vẫn được lưu khi {title} offline.</>}</p>
             {self && <div className="note-suggestions"><GlassButton size="sm" material="tinted" className="bg-slate-100 text-slate-500" iconPosition="start" icon={<Check />} onClick={() => { setDraft('Việc cần làm hôm nay: '); draftInput.current?.focus() }}>Việc cần làm</GlassButton><GlassButton size="sm" material="tinted" className="bg-slate-100 text-slate-500" iconPosition="start" icon={<Sparkles />} onClick={() => { setDraft('Một ý tưởng nhỏ: '); draftInput.current?.focus() }}>Ý tưởng bất chợt</GlassButton></div>}
           </div>}
           <div ref={messagesEnd} className="history-end" />
@@ -295,17 +334,20 @@ function Workspace({ chat }: { chat: Chat & { user: NonNullable<Chat['user']> } 
 
       {details && <aside className="details-panel" aria-label="Thông tin cuộc trò chuyện">
         <GlassIconButton size="sm" className="close-details" label="Đóng thông tin" onClick={() => setDetails(false)} icon={<X />} />
-        <div className="detail-profile"><Avatar name={self ? chat.user.username : person?.username ?? '?'} size="large" self={self} online={!self && person?.online} /><h2>{title}</h2><p>{self ? `@${chat.user.username}` : `@${person?.username ?? ''}`}</p><span className={`profile-label ${self ? '' : 'green'}`}>{self ? <><LockKeyhole /> Không gian cá nhân</> : <><span className={person?.online ? 'status-dot' : 'status-dot offline'} /> {person?.online ? 'Đang online' : 'Không online'}</>}</span></div>
+        <div className="detail-profile">{group ? <span className="avatar lilac large"><UsersRound /></span> : <Avatar name={self ? chat.user.username : person?.username ?? '?'} size="large" self={self} online={!self && person?.online} />}<h2>{title}</h2><p>{group ? `${group.member_count} thành viên` : self ? `@${chat.user.username}` : `@${person?.username ?? ''}`}</p><span className={`profile-label ${self ? '' : 'green'}`}>{group ? <><UsersRound /> Không gian chung</> : self ? <><LockKeyhole /> Không gian cá nhân</> : <><span className={person?.online ? 'status-dot' : 'status-dot offline'} /> {person?.online ? 'Đang online' : 'Không online'}</>}</span></div>
         <div className="detail-divider" />
         <h3 className="detail-section-title">THÔNG TIN</h3>
-        <div className="detail-info-row"><span className="detail-info-icon"><NotebookPen /></span><div><strong>{self ? 'Dành riêng cho bạn' : 'Kết nối trực tiếp'}</strong><p>{self ? 'Ghi lại những điều quan trọng' : 'Cập nhật trạng thái theo thời gian thực'}</p></div></div>
+        {group && <div className="group-manage-action"><GlassButton size="sm" material="tinted" className="bg-blue-600 text-white" icon={<UsersRound />} onClick={() => { chat.clearError(); setManagingGroup(true) }}>Thành viên và lời mời</GlassButton></div>}
+        <div className="detail-info-row"><span className="detail-info-icon"><NotebookPen /></span><div><strong>{group ? 'Cùng nhau trò chuyện' : self ? 'Dành riêng cho bạn' : 'Kết nối trực tiếp'}</strong><p>{group ? 'Mời bạn bè tham gia, kể cả khi offline' : self ? 'Ghi lại những điều quan trọng' : 'Cập nhật trạng thái theo thời gian thực'}</p></div></div>
         <div className="detail-info-row"><span className="detail-info-icon"><LockKeyhole /></span><div><strong>{self ? 'Chỉ trong phiên hiện tại' : 'Lịch sử trò chuyện'}</strong><p>{self ? 'Ghi chú sẽ xoá khi đăng xuất' : 'Đăng nhập lại để xem tin nhắn cũ'}</p></div></div>
-        <div className="detail-tip"><Sparkles /><strong>{self ? 'Một ý tưởng nhỏ mỗi ngày' : 'Mọi kết nối đều có ý nghĩa'}</strong><p>{self ? 'Đôi khi, chỉ cần viết ra là mọi thứ đã rõ ràng hơn một chút.' : 'Bạn bè có thể nhắn tin bất cứ lúc nào, kể cả khi người kia offline.'}</p></div>
+        <div className="detail-tip"><Sparkles /><strong>{self ? 'Một ý tưởng nhỏ mỗi ngày' : 'Mọi kết nối đều có ý nghĩa'}</strong><p>{group ? 'Thành viên có thể đọc lại lịch sử và tiếp tục cuộc trò chuyện khi đăng nhập trở lại.' : self ? 'Đôi khi, chỉ cần viết ra là mọi thứ đã rõ ràng hơn một chút.' : 'Bạn bè có thể nhắn tin bất cứ lúc nào, kể cả khi người kia offline.'}</p></div>
       </aside>}
     </div>
     {friendsOpen && <FriendsDialog chat={chat} onClose={() => setFriendsOpen(false)} onSelect={peer => { setView('all'); select(peer.user_id); setFriendsOpen(false) }} />}
+    {creatingGroup && <CreateGroupDialog chat={chat} onClose={() => setCreatingGroup(false)} onCreated={group => { setCreatingGroup(false); select(`group:${group.group_id}`) }} />}
+    {managingGroup && group && <GroupDialog key={group.group_id} chat={chat} group={group} onClose={() => setManagingGroup(false)} onLeft={() => { setManagingGroup(false); select('self'); setMobileConversation(false) }} />}
     <footer className="workspace-footer"><Brand /><span>Mỗi lời chào, một kết nối.</span><span className="footer-connection"><span className="status-dot" /> Bạn đang online</span></footer>
-    <dialog ref={aboutDialog} className="about-dialog" onCancel={() => setAbout(false)} onClick={event => { if (event.target === event.currentTarget) setAbout(false) }} aria-labelledby="about-title"><GlassIconButton size="sm" className="about-close" label="Đóng thông tin ứng dụng" onClick={() => setAbout(false)} icon={<X />} /><Brand /><h2 id="about-title">Một không gian nhỏ để kết nối.</h2><p>Trò chuyện riêng, xem bạn bè đang online và giữ lại ý tưởng trong ghi chú cá nhân.</p><p>Chat nhóm sẽ được bổ sung trong phiên bản tiếp theo.</p><div className="account-dialog-row"><Avatar name={chat.user.username} size="small" online /><span>@{chat.user.username}</span><GlassButton size="sm" material="tinted" className="bg-rose-50 text-rose-600" icon={<LogOut />} disabled={chat.loggingOut} onClick={() => void chat.logout()}>Đăng xuất</GlassButton></div><GlassButton material="tinted" className="mt-5 bg-blue-600 text-white" onClick={() => setAbout(false)}>Đã hiểu</GlassButton></dialog>
+    <dialog ref={aboutDialog} className="about-dialog" onCancel={() => setAbout(false)} onClick={event => { if (event.target === event.currentTarget) setAbout(false) }} aria-labelledby="about-title"><GlassIconButton size="sm" className="about-close" label="Đóng thông tin ứng dụng" onClick={() => setAbout(false)} icon={<X />} /><Brand /><h2 id="about-title">Một không gian nhỏ để kết nối.</h2><p>Trò chuyện riêng, tạo nhóm cùng bạn bè và giữ lại ý tưởng trong ghi chú cá nhân.</p><p>Tin nhắn riêng và tin nhắn nhóm được lưu để đọc khi trở lại.</p><div className="account-dialog-row"><Avatar name={chat.user.username} size="small" online /><span>@{chat.user.username}</span><GlassButton size="sm" material="tinted" className="bg-rose-50 text-rose-600" icon={<LogOut />} disabled={chat.loggingOut} onClick={() => void chat.logout()}>Đăng xuất</GlassButton></div><GlassButton material="tinted" className="mt-5 bg-blue-600 text-white" onClick={() => setAbout(false)}>Đã hiểu</GlassButton></dialog>
   </div>
 }
 

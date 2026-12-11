@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChatConnection, friendlyError, type HistoryPage, type LoginResult, type User } from '@/lib/connection'
+import { useGroups } from './use-groups'
 
 export type MessagePreview = { history_id: string; sender_id: string; text: string }
-export type Person = User & { online: boolean; friend: boolean; lastMessageId?: string; lastMessage?: MessagePreview | null; readThrough?: string }
-export type Note = { id: string; historyId?: string; text: string; time: string; status: 'sending' | 'sent' | 'failed'; mine?: boolean }
+export type Person = User & { online: boolean; friend: boolean; lastMessageId?: string; activityId?: string; lastMessage?: MessagePreview | null; readThrough?: string }
+export type Note = { id: string; historyId?: string; sender?: User; text: string; time: string; status: 'sending' | 'sent' | 'failed'; mine?: boolean }
 export type FriendRequest = { friend_request_id: string; from_user: User; to_user: User }
 type SearchResult = { user: User | null; relationship: 'self' | 'friend' | 'incoming' | 'outgoing' | 'none'; friend_request_id?: string | null }
 type HistoryState = { loaded: boolean; loading: boolean; before: string | null; failed: boolean }
@@ -35,9 +36,11 @@ export function useChat() {
   const historyState = useRef<Record<string, HistoryState>>({})
   const readCursors = useRef<Record<string, string>>({})
   const markingRead = useRef(new Map<string, { wanted: string }>())
+  const groupChat = useGroups(connection, identity, setError, setNotice)
 
   function clearSearch() { searchSequence.current++; setSearchResult(null); setSearching(false) }
   function clearSession() {
+    groupChat.clearGroups()
     identity.current = null
     setPeople({}); setNotes([]); setIncoming([]); setOutgoing([]); setMessages({}); setNotice('')
     historyState.current = {}; setHistory({}); clearSearch()
@@ -86,6 +89,7 @@ export function useChat() {
           const previous = current[peer.user_id]
           return { ...current, [peer.user_id]: { ...previous, ...peer, friend: true, online: previous?.online ?? false,
             lastMessageId: latestMessageId(previous?.lastMessageId, historyId),
+            activityId: latestMessageId(previous?.activityId, String(message.payload.activity_id ?? historyId)),
             lastMessage: BigInt(historyId) >= BigInt(previous?.lastMessageId ?? '0')
               ? { history_id: historyId, sender_id: sender.user_id, text: Array.from(text).slice(0, 120).join('') } : previous?.lastMessage } }
         })
@@ -109,7 +113,7 @@ export function useChat() {
     let after: string | null = null
     do {
       const page: { users: User[]; last_message_ids?: Record<string, string>;
-        conversations?: Record<string, { last_message: MessagePreview | null; read_through: string }>;
+        conversations?: Record<string, { last_message: MessagePreview | null; read_through: string; activity_id?: string }>;
         next_after_user_id: string | null } = await connection.request('FRIEND_LIST', after ? { after_user_id: after } : {})
       if (identity.current !== account) return
       for (const person of page.users) readCursors.current[person.user_id] = latestMessageId(readCursors.current[person.user_id], page.conversations?.[person.user_id]?.read_through)
@@ -120,6 +124,7 @@ export function useChat() {
           const latest = page.last_message_ids?.[person.user_id]
           updated[person.user_id] = { ...person, online: previous?.online ?? false, friend: true,
             lastMessageId: latestMessageId(previous?.lastMessageId, latest),
+            activityId: latestMessageId(previous?.activityId, summary?.activity_id),
             lastMessage: summary && BigInt(latest ?? '0') >= BigInt(previous?.lastMessageId ?? '0') ? summary.last_message : previous?.lastMessage,
             readThrough: latestMessageId(previous?.readThrough, readCursors.current[person.user_id]) }
         }
@@ -142,7 +147,7 @@ export function useChat() {
       identity.current = result.user
       setPeople(Object.fromEntries(result.online_users.map(person => [person.user_id, { ...person, online: true, friend: false }])))
       setUser(result.user)
-      await refreshFriends(result.user)
+      await Promise.all([refreshFriends(result.user), groupChat.refreshGroups(result.user)])
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Chưa thể đăng nhập.') }
     finally { setLoggingIn(false) }
   }
@@ -234,7 +239,7 @@ export function useChat() {
     } finally { if (markingRead.current.get(peerId) === job) markingRead.current.delete(peerId) }
   }
 
-  return { user, people: Object.values(people).sort((a, b) => {
+  return { ...groupChat, user, people: Object.values(people).sort((a, b) => {
     const first = BigInt(a.lastMessageId ?? '0'), second = BigInt(b.lastMessageId ?? '0')
     return first === second ? a.username.localeCompare(b.username) : first > second ? -1 : 1
   }), notes, messages, history,
