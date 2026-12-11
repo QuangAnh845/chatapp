@@ -120,13 +120,14 @@ Json process_friends(sqlite3* db, HistoryOperation operation, const std::string&
     if (operation == HistoryOperation::List) {
         if (payload.contains("after_user_id") && !valid_id(payload, "after_user_id")) return error("INVALID_REQUEST");
         auto query = prepare(db, R"sql(
-            SELECT u.id,u.username,coalesce(m.seq,0),m.sender_id,substr(m.text,1,120),coalesce(r.last_read_seq,0)
+            SELECT u.id,u.username,coalesce(m.seq,0),m.sender_id,substr(m.text,1,120),coalesce(r.last_read_seq,0),coalesce(a.id,0)
             FROM users u JOIN friendships f
             ON (f.first_id=?1 AND f.second_id=u.id) OR (f.second_id=?1 AND f.first_id=u.id)
             LEFT JOIN private_messages m ON m.seq =
                 max(coalesce((SELECT max(p.seq) FROM private_messages p WHERE p.sender_id=?1 AND p.recipient_id=u.id),0),
                     coalesce((SELECT max(p.seq) FROM private_messages p WHERE p.recipient_id=?1 AND p.sender_id=u.id),0))
             LEFT JOIN conversation_reads r ON r.reader_id=?1 AND r.peer_id=u.id
+            LEFT JOIN message_activity a ON a.private_seq=m.seq
             WHERE u.id > ?2 ORDER BY u.id LIMIT 51
         )sql");
         bind_text(query.get(), 1, actor);
@@ -142,7 +143,7 @@ Json process_friends(sqlite3* db, HistoryOperation operation, const std::string&
             last_message_ids[id] = latest;
             const Json preview = latest == "0" ? Json(nullptr) : Json{{"history_id", latest},
                 {"sender_id", column(query.get(), 3)}, {"text", column(query.get(), 4)}};
-            conversations[id] = {{"last_message", preview}, {"read_through", column(query.get(), 5)}};
+            conversations[id] = {{"last_message", preview}, {"read_through", column(query.get(), 5)}, {"activity_id", column(query.get(), 6)}};
         }
         return {{"users", users}, {"last_message_ids", last_message_ids}, {"conversations", conversations},
             {"next_after_user_id", more ? users.back()["user_id"] : Json(nullptr)}};
@@ -230,6 +231,7 @@ Json process_friends(sqlite3* db, HistoryOperation operation, const std::string&
         if (text.empty() || text.size() > 4096 || text.find_first_not_of(" \t\n\r\f\v") == std::string::npos) return error("INVALID_REQUEST");
         const auto conversation = friendship(db, actor, peer);
         if (conversation.empty()) return error("NOT_FRIENDS");
+        Transaction transaction(db);
         auto metadata = prepare(db, "SELECT 'pm_' || lower(hex(randomblob(16))), strftime('%Y-%m-%dT%H:%M:%fZ','now')");
         row(metadata.get());
         const auto id = column(metadata.get(), 0), time = column(metadata.get(), 1);
@@ -238,8 +240,12 @@ Json process_friends(sqlite3* db, HistoryOperation operation, const std::string&
         bind_text(insert.get(), 3, actor); bind_text(insert.get(), 4, peer);
         bind_text(insert.get(), 5, text); bind_text(insert.get(), 6, time); row(insert.get());
         const auto history_id = std::to_string(sqlite3_last_insert_rowid(db));
-        const Json message{{"message_id", id}, {"history_id", history_id}, {"conversation_id", "dm_" + conversation},
+        auto activity = prepare(db, "INSERT INTO message_activity(private_seq) VALUES(?1)");
+        bind_text(activity.get(), 1, history_id); row(activity.get());
+        const auto activity_id = std::to_string(sqlite3_last_insert_rowid(db));
+        const Json message{{"message_id", id}, {"history_id", history_id}, {"activity_id", activity_id}, {"conversation_id", "dm_" + conversation},
             {"sender", user(db, actor)}, {"recipient", user(db, peer)}, {"text", text}, {"sent_at", time}};
+        transaction.commit();
         events.push_back({{actor, peer}, "PRIVATE_MESSAGE", message});
         return {{"message_id", id}, {"accepted_at", time}};
     }

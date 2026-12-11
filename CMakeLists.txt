@@ -46,7 +46,7 @@ target_link_libraries(chat_auth PUBLIC chat_common chat_sessions chat_accounts T
 target_compile_options(chat_auth PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(chat_server server/main.cpp)
-add_library(chat_history server/storage/history_worker.cpp server/storage/friends.cpp)
+add_library(chat_history server/storage/history_worker.cpp server/storage/friends.cpp server/storage/groups.cpp)
 target_include_directories(chat_history PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(chat_history PUBLIC chat_common Threads::Threads PRIVATE SQLite::SQLite3)
 target_compile_options(chat_history PRIVATE -Wall -Wextra -Wpedantic)
@@ -105,4 +105,8 @@ if(BUILD_TESTING)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/history_integration.py
             --server $<TARGET_FILE:chat_server> --seed $<TARGET_FILE:seed_users>)
     set_tests_properties(history_integration PROPERTIES TIMEOUT 60)
+    add_test(NAME groups_integration
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/groups_integration.py
+            --server $<TARGET_FILE:chat_server> --seed $<TARGET_FILE:seed_users>)
+    set_tests_properties(groups_integration PROPERTIES TIMEOUT 60)
 endif()

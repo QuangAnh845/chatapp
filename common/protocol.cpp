@@ -64,16 +64,15 @@ Json make_error(const Json& request_id, const std::string& code, const std::stri
 
 Json make_hello() {
     return {{"version", kProtocolVersion}, {"type", "HELLO"}, {"event_id", "hello"},
-            {"payload", {{"server", "chatapp"}, {"stage", "friends"},
+            {"payload", {{"server", "chatapp"}, {"stage", "groups"},
                          {"max_payload_bytes", 65536},
                          {"implemented_operations", Json::array({"PING", "ECHO", "LOGIN", "LOGOUT", "ONLINE_LIST",
-                             "USER_SEARCH", "FRIEND_REQUEST", "FRIEND_RESPOND", "FRIEND_REQUESTS", "FRIEND_LIST", "PRIVATE_MESSAGE", "CHAT_LIST", "CHAT_HISTORY", "CHAT_MARK_READ"})}}}};
+                             "USER_SEARCH", "FRIEND_REQUEST", "FRIEND_RESPOND", "FRIEND_REQUESTS", "FRIEND_LIST", "PRIVATE_MESSAGE", "CHAT_LIST", "CHAT_HISTORY", "CHAT_MARK_READ",
+                             "GROUP_CREATE", "GROUP_LIST", "GROUP_MEMBERS", "GROUP_INVITE", "GROUP_INVITES", "GROUP_INVITE_ACCEPT", "GROUP_INVITE_REJECT", "GROUP_LEAVE", "GROUP_MESSAGE", "GROUP_HISTORY", "GROUP_MARK_READ"})}}}};
 }
 
 bool is_planned_operation(const std::string& type) {
-    static constexpr std::array<const char*, 9> operations = {
-        "GROUP_CREATE", "GROUP_LIST", "GROUP_INVITE", "GROUP_INVITE_ACCEPT", "GROUP_INVITE_REJECT",
-        "GROUP_MEMBERS", "GROUP_LEAVE", "GROUP_MESSAGE", "PONG"};
+    static constexpr std::array<const char*, 1> operations = {"PONG"};
     for (const auto* operation : operations) {
         if (type == operation) {
             return true;

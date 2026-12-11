@@ -64,7 +64,7 @@ class FriendsTests(ChatServerTests):
         a, b, c, outsider = (self.peer(name) for name in ("alice", "bob", "charlie", "david"))
         self.start_chat(a, b); self.start_chat(b, c)
         empty = self.result(a.call("FRIEND_LIST"))["conversations"][b.user["user_id"]]
-        self.assertEqual(empty, {"last_message": None, "read_through": "0"})
+        self.assertEqual(empty, {"last_message": None, "read_through": "0", "activity_id": "0"})
         self.send(b, a, None, "Tin chưa đọc 👋")
         summary = self.result(a.call("FRIEND_LIST"))["conversations"][b.user["user_id"]]
         first = summary["last_message"]["history_id"]

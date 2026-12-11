@@ -124,6 +124,8 @@ void help() {
     print_line("Friends: /find <@username> | /add <@username or user id> | /requests | /accept <request id> | /reject <request id>");
     print_line("Messages: /friends | /msg <@username or user id> <text> | /history <user id> [before cursor]");
     print_line("Use /find or /friends first to resolve a username, including offline friends.");
+    print_line("Groups: /gcreate <name> | /groups | /gmembers <group id> | /ginvite <group id> <username or user id>");
+    print_line("Groups: /ginvites | /gaccept <invite id> | /greject <invite id> | /gleave <group id> | /gmsg <group id> <text> | /ghistory <group id> [before]");
 }
 
 bool command(int socket, const std::string& line, std::size_t& sequence, bool& failed, InputState& input, ChatState& state) {
@@ -202,6 +204,34 @@ bool command(int socket, const std::string& line, std::size_t& sequence, bool& f
                 const auto split = arguments.find(' ');
                 request["payload"]["peer_user_id"] = arguments.substr(0, split);
                 if (split != std::string::npos) request["payload"]["before"] = arguments.substr(split + 1);
+            } else if (line == "/groups" || line == "/ginvites") {
+                request["type"] = line == "/groups" ? "GROUP_LIST" : "GROUP_INVITES";
+            } else if (line.rfind("/gcreate ", 0) == 0) {
+                request["type"] = "GROUP_CREATE";
+                request["payload"]["name"] = line.substr(9);
+            } else if (line.rfind("/gaccept ", 0) == 0 || line.rfind("/greject ", 0) == 0) {
+                request["type"] = line.rfind("/gaccept ", 0) == 0 ? "GROUP_INVITE_ACCEPT" : "GROUP_INVITE_REJECT";
+                request["payload"]["invite_id"] = line.substr(9);
+            } else if (line.rfind("/gmembers ", 0) == 0 || line.rfind("/gleave ", 0) == 0) {
+                const bool list = line.rfind("/gmembers ", 0) == 0;
+                request["type"] = list ? "GROUP_MEMBERS" : "GROUP_LEAVE";
+                request["payload"]["group_id"] = line.substr(list ? 10 : 8);
+            } else if (line.rfind("/ginvite ", 0) == 0 || line.rfind("/gmsg ", 0) == 0 || line.rfind("/ghistory ", 0) == 0) {
+                const bool invite = line.rfind("/ginvite ", 0) == 0, history = line.rfind("/ghistory ", 0) == 0;
+                const auto arguments = line.substr(invite ? 9 : history ? 10 : 6);
+                const auto split = arguments.find(' ');
+                request["type"] = invite ? "GROUP_INVITE" : history ? "GROUP_HISTORY" : "GROUP_MESSAGE";
+                request["payload"]["group_id"] = arguments.substr(0, split);
+                if (split == std::string::npos && !history) throw std::invalid_argument("missing group command argument");
+                if (invite) {
+                    auto target = arguments.substr(split + 1);
+                    if (!target.empty() && target.front() == '@') target.erase(0, 1);
+                    const std::lock_guard<std::mutex> lock(state.mutex);
+                    const auto found = state.users.find(target);
+                    if (found != state.users.end()) target = found->second;
+                    else if (target.rfind("u_", 0) != 0) throw std::invalid_argument("unknown username; use /find or /friends first");
+                    request["payload"]["target_user_id"] = target;
+                } else if (split != std::string::npos) request["payload"][history ? "before" : "text"] = arguments.substr(split + 1);
             } else if (line == "/logout") {
                 request["type"] = "LOGOUT";
             } else if (line == "/online") {

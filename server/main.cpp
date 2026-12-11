@@ -289,6 +289,29 @@ bool handle_frame(Connection& connection, const std::string& frame, Runtime& run
             queue_response(runtime, connection, request, {}, {}, true, request["payload"], operation);
             return true;
         }
+    } else if (type == "GROUP_CREATE" || type == "GROUP_LIST" || type == "GROUP_MEMBERS" ||
+               type == "GROUP_INVITE" || type == "GROUP_INVITES" || type == "GROUP_INVITE_ACCEPT" ||
+               type == "GROUP_INVITE_REJECT" || type == "GROUP_LEAVE" || type == "GROUP_MESSAGE" ||
+               type == "GROUP_HISTORY" || type == "GROUP_MARK_READ") {
+        const auto* session = runtime.sessions.find(connection.id);
+        if (session->state != chat::SessionState::Authenticated || !session->user) {
+            response = chat::make_error(request["request_id"], "UNAUTHENTICATED", "login required");
+        } else if (runtime.deliveries.size() >= 128 || !runtime.history.has_capacity()) {
+            return enqueue(connection, chat::make_error(request["request_id"], "LIMIT_EXCEEDED", "storage queue is full"));
+        } else {
+            const auto operation = type == "GROUP_CREATE" ? chat::HistoryOperation::GroupCreate :
+                type == "GROUP_LIST" ? chat::HistoryOperation::GroupList :
+                type == "GROUP_MEMBERS" ? chat::HistoryOperation::GroupMembers :
+                type == "GROUP_INVITE" ? chat::HistoryOperation::GroupInvite :
+                type == "GROUP_INVITES" ? chat::HistoryOperation::GroupInvites :
+                type == "GROUP_INVITE_ACCEPT" ? chat::HistoryOperation::GroupAccept :
+                type == "GROUP_INVITE_REJECT" ? chat::HistoryOperation::GroupReject :
+                type == "GROUP_LEAVE" ? chat::HistoryOperation::GroupLeave :
+                type == "GROUP_MESSAGE" ? chat::HistoryOperation::GroupMessage :
+                type == "GROUP_HISTORY" ? chat::HistoryOperation::GroupHistory : chat::HistoryOperation::GroupMarkRead;
+            queue_response(runtime, connection, request, {}, {}, true, request["payload"], operation);
+            return true;
+        }
     } else {
         const bool planned = chat::is_planned_operation(type);
         response = chat::make_error(request["request_id"],

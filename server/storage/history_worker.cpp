@@ -1,5 +1,6 @@
 #include "server/storage/history_worker.hpp"
 #include "server/storage/friends.hpp"
+#include "server/storage/groups.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -48,6 +49,7 @@ bool row(sqlite3_stmt* statement) {
 }
 
 Json process(sqlite3* db, HistoryOperation operation, const std::string& actor, const Json& payload, std::vector<UserEvent>& events) {
+    if (operation >= HistoryOperation::GroupCreate) return process_groups(db, operation, actor, payload, events);
     if (operation != HistoryOperation::Read) return process_friends(db, operation, actor, payload, events);
     const auto peer_id = payload.at("peer_user_id").get<std::string>();
     auto peer_query = prepare(db, "SELECT id,username FROM users WHERE id=?1");
@@ -114,6 +116,7 @@ HistoryWorker::HistoryWorker(const std::string& path) {
                 CREATE INDEX IF NOT EXISTS private_messages_recipient ON private_messages(recipient_id,sender_id,seq);
             )sql");
             initialize_friends(db.get());
+            initialize_groups(db.get());
         } catch (...) { signal.set_exception(std::current_exception()); return; }
         signal.set_value();
         while (true) {
