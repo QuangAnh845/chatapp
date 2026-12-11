@@ -67,7 +67,7 @@ Json make_hello() {
             {"payload", {{"server", "chatapp"}, {"stage", "friends"},
                          {"max_payload_bytes", 65536},
                          {"implemented_operations", Json::array({"PING", "ECHO", "LOGIN", "LOGOUT", "ONLINE_LIST",
-                             "USER_SEARCH", "FRIEND_REQUEST", "FRIEND_RESPOND", "FRIEND_REQUESTS", "FRIEND_LIST", "PRIVATE_MESSAGE", "CHAT_LIST", "CHAT_HISTORY"})}}}};
+                             "USER_SEARCH", "FRIEND_REQUEST", "FRIEND_RESPOND", "FRIEND_REQUESTS", "FRIEND_LIST", "PRIVATE_MESSAGE", "CHAT_LIST", "CHAT_HISTORY", "CHAT_MARK_READ"})}}}};
 }
 
 bool is_planned_operation(const std::string& type) {

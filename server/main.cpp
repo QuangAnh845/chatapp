@@ -273,7 +273,7 @@ bool handle_frame(Connection& connection, const std::string& frame, Runtime& run
             return true;
         }
     } else if (type == "USER_SEARCH" || type == "FRIEND_REQUEST" || type == "FRIEND_RESPOND" ||
-               type == "FRIEND_REQUESTS" || type == "FRIEND_LIST" || type == "CHAT_LIST" || type == "PRIVATE_MESSAGE") {
+               type == "FRIEND_REQUESTS" || type == "FRIEND_LIST" || type == "CHAT_LIST" || type == "PRIVATE_MESSAGE" || type == "CHAT_MARK_READ") {
         const auto* session = runtime.sessions.find(connection.id);
         if (session->state != chat::SessionState::Authenticated || !session->user) {
             response = chat::make_error(request["request_id"], "UNAUTHENTICATED", "login required");
@@ -284,7 +284,8 @@ bool handle_frame(Connection& connection, const std::string& frame, Runtime& run
                 type == "FRIEND_REQUEST" ? chat::HistoryOperation::FriendRequest :
                 type == "FRIEND_RESPOND" ? chat::HistoryOperation::FriendRespond :
                 type == "FRIEND_REQUESTS" ? chat::HistoryOperation::FriendRequests :
-                type == "PRIVATE_MESSAGE" ? chat::HistoryOperation::Append : chat::HistoryOperation::List;
+                type == "PRIVATE_MESSAGE" ? chat::HistoryOperation::Append :
+                type == "CHAT_MARK_READ" ? chat::HistoryOperation::MarkRead : chat::HistoryOperation::List;
             queue_response(runtime, connection, request, {}, {}, true, request["payload"], operation);
             return true;
         }

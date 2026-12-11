@@ -85,6 +85,12 @@ void initialize_friends(sqlite3* db) {
         CREATE UNIQUE INDEX IF NOT EXISTS friend_pending_pair ON friend_requests(first_id,second_id) WHERE status='pending';
         CREATE INDEX IF NOT EXISTS friend_incoming ON friend_requests(to_user,status);
         CREATE INDEX IF NOT EXISTS friend_outgoing ON friend_requests(from_user,status);
+        CREATE TABLE IF NOT EXISTS conversation_reads (
+            reader_id TEXT NOT NULL REFERENCES users(id),
+            peer_id TEXT NOT NULL REFERENCES users(id),
+            last_read_seq INTEGER NOT NULL CHECK(last_read_seq >= 0),
+            PRIMARY KEY(reader_id,peer_id), CHECK(reader_id != peer_id)
+        );
         CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY);
         INSERT OR IGNORE INTO friendships(first_id,second_id)
             SELECT DISTINCT min(sender_id,recipient_id),max(sender_id,recipient_id) FROM private_messages
@@ -114,25 +120,54 @@ Json process_friends(sqlite3* db, HistoryOperation operation, const std::string&
     if (operation == HistoryOperation::List) {
         if (payload.contains("after_user_id") && !valid_id(payload, "after_user_id")) return error("INVALID_REQUEST");
         auto query = prepare(db, R"sql(
-            SELECT u.id,u.username,
-                max(coalesce((SELECT max(m.seq) FROM private_messages m WHERE m.sender_id=?1 AND m.recipient_id=u.id),0),
-                    coalesce((SELECT max(m.seq) FROM private_messages m WHERE m.recipient_id=?1 AND m.sender_id=u.id),0))
+            SELECT u.id,u.username,coalesce(m.seq,0),m.sender_id,substr(m.text,1,120),coalesce(r.last_read_seq,0)
             FROM users u JOIN friendships f
             ON (f.first_id=?1 AND f.second_id=u.id) OR (f.second_id=?1 AND f.first_id=u.id)
+            LEFT JOIN private_messages m ON m.seq =
+                max(coalesce((SELECT max(p.seq) FROM private_messages p WHERE p.sender_id=?1 AND p.recipient_id=u.id),0),
+                    coalesce((SELECT max(p.seq) FROM private_messages p WHERE p.recipient_id=?1 AND p.sender_id=u.id),0))
+            LEFT JOIN conversation_reads r ON r.reader_id=?1 AND r.peer_id=u.id
             WHERE u.id > ?2 ORDER BY u.id LIMIT 51
         )sql");
         bind_text(query.get(), 1, actor);
         bind_text(query.get(), 2, payload.value("after_user_id", std::string{}));
         auto users = Json::array();
         auto last_message_ids = Json::object();
+        auto conversations = Json::object();
         bool more = false;
         while (row(query.get())) {
             if (users.size() == 50) { more = true; break; }
-            users.push_back({{"user_id", column(query.get(), 0)}, {"username", column(query.get(), 1)}});
-            last_message_ids[column(query.get(), 0)] = column(query.get(), 2);
+            const auto id = column(query.get(), 0), latest = column(query.get(), 2);
+            users.push_back({{"user_id", id}, {"username", column(query.get(), 1)}});
+            last_message_ids[id] = latest;
+            const Json preview = latest == "0" ? Json(nullptr) : Json{{"history_id", latest},
+                {"sender_id", column(query.get(), 3)}, {"text", column(query.get(), 4)}};
+            conversations[id] = {{"last_message", preview}, {"read_through", column(query.get(), 5)}};
         }
-        return {{"users", users}, {"last_message_ids", last_message_ids},
+        return {{"users", users}, {"last_message_ids", last_message_ids}, {"conversations", conversations},
             {"next_after_user_id", more ? users.back()["user_id"] : Json(nullptr)}};
+    }
+    if (operation == HistoryOperation::MarkRead) {
+        if (!valid_id(payload, "peer_user_id") || !valid_id(payload, "history_id")) return error("INVALID_REQUEST");
+        const auto peer = payload["peer_user_id"].get<std::string>(), sequence = payload["history_id"].get<std::string>();
+        if (peer == actor) return error("SELF_TARGET");
+        if (sequence.size() > 19 || sequence.front() == '0' || sequence.find_first_not_of("0123456789") != std::string::npos ||
+            (sequence.size() == 19 && sequence > "9223372036854775807")) return error("INVALID_REQUEST");
+        Transaction transaction(db);
+        auto message = prepare(db, "SELECT seq FROM private_messages WHERE seq=?1 AND ((sender_id=?2 AND recipient_id=?3) OR (sender_id=?3 AND recipient_id=?2))");
+        bind_text(message.get(), 1, sequence); bind_text(message.get(), 2, actor); bind_text(message.get(), 3, peer);
+        if (!row(message.get())) return error("NOT_FOUND");
+        auto update = prepare(db, R"sql(
+            INSERT INTO conversation_reads(reader_id,peer_id,last_read_seq) VALUES(?1,?2,?3)
+            ON CONFLICT(reader_id,peer_id) DO UPDATE SET last_read_seq=max(last_read_seq,excluded.last_read_seq)
+        )sql");
+        bind_text(update.get(), 1, actor); bind_text(update.get(), 2, peer); bind_text(update.get(), 3, sequence); row(update.get());
+        auto cursor = prepare(db, "SELECT last_read_seq FROM conversation_reads WHERE reader_id=?1 AND peer_id=?2");
+        bind_text(cursor.get(), 1, actor); bind_text(cursor.get(), 2, peer); row(cursor.get());
+        const Json result{{"peer_user_id", peer}, {"read_through", column(cursor.get(), 0)}};
+        transaction.commit();
+        events.push_back({{actor}, "CHAT_READ", result});
+        return result;
     }
     if (operation == HistoryOperation::FriendRequests) {
         auto query = prepare(db, "SELECT id,from_user,to_user FROM friend_requests WHERE (from_user=?1 OR to_user=?1) AND status='pending' ORDER BY id");

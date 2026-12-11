@@ -60,6 +60,62 @@ class FriendsTests(ChatServerTests):
         self.error(a.call("FRIEND_REQUEST", {"target_user_id": a.user["user_id"]}), "SELF_TARGET")
         self.error(a.call("FRIEND_REQUEST", {"target_user_id": "missing"}), "NOT_FOUND")
 
+    def test_preview_and_read_cursors_are_persistent_monotonic_and_private(self):
+        a, b, c, outsider = (self.peer(name) for name in ("alice", "bob", "charlie", "david"))
+        self.start_chat(a, b); self.start_chat(b, c)
+        empty = self.result(a.call("FRIEND_LIST"))["conversations"][b.user["user_id"]]
+        self.assertEqual(empty, {"last_message": None, "read_through": "0"})
+        self.send(b, a, None, "Tin chưa đọc 👋")
+        summary = self.result(a.call("FRIEND_LIST"))["conversations"][b.user["user_id"]]
+        first = summary["last_message"]["history_id"]
+        self.assertEqual(summary["last_message"]["text"], "Tin chưa đọc 👋")
+        self.assertEqual(summary["last_message"]["sender_id"], b.user["user_id"])
+        self.assertEqual(summary["read_through"], "0")
+        mark = {"peer_user_id": b.user["user_id"], "history_id": first, "reader_id": b.user["user_id"]}
+        anonymous = self.peer()
+        self.error(anonymous.call("CHAT_MARK_READ", mark), "UNAUTHENTICATED")
+        self.result(a.call("CHAT_MARK_READ", mark))
+        self.assertEqual(a.event("CHAT_READ"), {"peer_user_id": b.user["user_id"], "read_through": first})
+        self.assertTrue(b.quiet("CHAT_READ"))
+        self.assertEqual(self.result(b.call("FRIEND_LIST"))["conversations"][a.user["user_id"]]["read_through"], "0")
+        self.send(b, a, None, "Tin mới sau khi đã đọc")
+        summary = self.result(a.call("FRIEND_LIST"))["conversations"][b.user["user_id"]]
+        latest = summary["last_message"]["history_id"]
+        self.assertEqual(summary["read_through"], first)
+        self.result(a.call("CHAT_MARK_READ", {"peer_user_id": b.user["user_id"], "history_id": latest}))
+        self.assertEqual(self.result(a.call("CHAT_MARK_READ", mark))["read_through"], latest)
+        self.send(c, b, None, "Tin của người khác")
+        foreign = self.history(b, c)["messages"][-1]["history_id"]
+        self.error(a.call("CHAT_MARK_READ", {"peer_user_id": b.user["user_id"], "history_id": foreign}), "NOT_FOUND")
+        self.error(outsider.call("CHAT_MARK_READ", {"peer_user_id": b.user["user_id"], "history_id": first}), "NOT_FOUND")
+        for invalid in ("0", "-1", "1.0", "9223372036854775808", True, []):
+            self.error(a.call("CHAT_MARK_READ", {"peer_user_id": b.user["user_id"], "history_id": invalid}), "INVALID_REQUEST")
+        self.error(a.call("CHAT_MARK_READ", {"peer_user_id": b.user["user_id"], "history_id": "9223372036854775807"}), "NOT_FOUND")
+        self.stop_server(); self.start_server()
+        a = self.peer("alice")
+        summary = self.result(a.call("FRIEND_LIST"))["conversations"][b.user["user_id"]]
+        self.assertEqual(summary["read_through"], latest)
+        self.assertEqual(summary["last_message"]["history_id"], latest)
+
+    def test_previews_keep_a_full_friend_page_under_the_frame_limit(self):
+        a = self.peer("alice")
+        with sqlite3.connect(self.db) as database:
+            password_hash = database.execute("SELECT password_hash FROM users LIMIT 1").fetchone()[0]
+            for index in range(50):
+                peer = "u_" + f"{index:032x}"
+                database.execute("INSERT INTO users(id,username,password_hash) VALUES(?,?,?)", (peer, "preview_" + f"{index:024d}", password_hash))
+                database.execute("INSERT INTO friendships(first_id,second_id) VALUES(?,?)", tuple(sorted([a.user["user_id"], peer])))
+                database.execute("INSERT INTO private_messages(message_id,conversation_id,sender_id,recipient_id,text,sent_at) VALUES(?,?,?,?,?,?)",
+                    (f"preview-{index}", "test", peer, a.user["user_id"], "\x01" * 4096, "2026-12-11T00:00:00Z"))
+        response = a.call("FRIEND_LIST")
+        self.assertLess(len(json.dumps(response, ensure_ascii=False).encode()), 65536)
+        result = self.result(response)
+        self.assertEqual(len(result["users"]), 50)
+        self.assertIsNone(result["next_after_user_id"])
+        for summary in result["conversations"].values():
+            self.assertEqual(summary["last_message"]["text"], "\x01" * 120)
+            self.assertEqual(summary["read_through"], "0")
+
     def test_request_and_friendship_survive_restart_then_messages_work_offline(self):
         a = self.peer("alice")
         bob = self.result(a.call("USER_SEARCH", {"username": "@bob"}))["user"]

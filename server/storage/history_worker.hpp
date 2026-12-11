@@ -14,7 +14,7 @@
 
 namespace chat {
 
-enum class HistoryOperation { Append, List, Read, Search, FriendRequest, FriendRespond, FriendRequests };
+enum class HistoryOperation { Append, List, Read, MarkRead, Search, FriendRequest, FriendRespond, FriendRequests };
 struct UserEvent {
     std::vector<std::string> recipients;
     std::string type;
