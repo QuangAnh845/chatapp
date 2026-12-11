@@ -26,7 +26,7 @@ khi chạy. Không ghi vào database demo và không cần server đang mở s�
 | sessions | Chuyển trạng thái, trùng tài khoản, loại chính mình khỏi online, close nhiều lần, connection_id cũ không chiếm phiên mới |
 | auth_worker | Chỉ nhận tối đa 32 công việc gồm cả kết quả chờ lấy; nhận đủ từng kết quả qua pipe; lấy kết quả giải phóng chỗ; lỗi database startup được truyền về |
 | authentication | 11 tình huống TCP/pseudo-terminal bên dưới |
-| friends_integration | 8 tình huống TCP/CLI: tìm username offline; yêu cầu và bạn bè qua restart; quyền/không phải bạn; yêu cầu giao nhau và nhiều bạn; đầu vào/xóa API mời chat cũ; chuyển lịch sử cũ; CLI nhắn offline; metadata tin gần nhất qua restart, không lộ cặp khác, int64 lớn và timestamp trùng |
+| friends_integration | 10 tình huống TCP/CLI: tìm username offline; yêu cầu và bạn bè qua restart; quyền/không phải bạn; yêu cầu giao nhau và nhiều bạn; đầu vào/xóa API mời chat cũ; chuyển lịch sử cũ; CLI nhắn offline; metadata tin gần nhất; preview và cursor đọc qua restart/không giảm/không giả reader/không đọc cặp khác; 50 preview với control character vẫn dưới frame 64 KiB |
 | history_integration | 7 tình huống: lưu qua logout/restart và ID không trùng; phân trang với UTF-8/control characters; chống đọc/giả reader; PING khi database bận và thứ tự tin/kết thúc; lỗi ghi không ack/phát tin; giới hạn 32 công việc; ghi trước logout và phiên mới không nhận sự kiện cũ |
 
 Các tình huống của `authentication`:
@@ -98,7 +98,7 @@ Mốc kế tiếp là M3: nhóm, lời mời nhóm, thành viên và tin nhóm.
 
 ## 6. Kiểm thử GUI bổ sung
 
-6 Node test cho bridge/framing và 12 browser test dùng C++/SQLite thật. Sáu bài
+6 Node test cho bridge/framing và 14 browser test dùng C++/SQLite thật. Sáu bài
 giữ các luồng login, online, ghi chú, mật khẩu, phiên trùng, mobile, disconnect,
 byte UTF-8/XSS và độ tương phản. Năm bài mới kiểm tra tìm @username offline,
 yêu cầu nhận/đã gửi qua reload, chấp nhận/từ chối, bạn bè nhắn offline hai chiều,
@@ -106,3 +106,6 @@ trình duyệt mới, nhiều người/không lộ tin, bản nháp riêng, Tấ
 mobile và 22 tin/phân trang. Hướng dẫn ở [UI.md](UI.md).
 Một bài kiểm tra thứ tự cuộc trò chuyện khi gửi/nhận và gửi offline, giữ chọn/draft,
 không đổi thứ tự chỉ vì mở chat/online, làm mới và đăng nhập trên trình duyệt mới.
+Hai bài preview kiểm tra chấm xanh/xám và không còn chữ trạng thái trong dòng
+preview, chưa có tin thì không có dòng, tiền tố Bạn:, chữ đậm chưa đọc qua reload,
+đọc khi đang xem và không tự đọc khi app ở nền hoặc danh sách mobile đang mở.

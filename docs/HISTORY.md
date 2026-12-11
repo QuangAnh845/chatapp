@@ -73,3 +73,17 @@ chuyển các cặp đã có tin cũ thành bạn bè đúng một lần trong t
 `friends_integration` kiểm tra quyền, offline, lưu qua restart và chuyển dữ liệu cũ.
 Browser test trong `ui/e2e/friends.spec.ts` kiểm tra reload và trình duyệt mới,
 22 tin/phân trang, người gửi/người nhận và tách tài khoản.
+
+## Preview và trạng thái đọc
+
+FRIEND_LIST/CHAT_LIST trả preview tin gần nhất (tối đa 120 ký tự) cho từng bạn,
+gồm history_id, sender_id và text; chưa có tin thì last_message là null. Cursor
+read_through lấy từ bảng conversation_reads(reader_id, peer_id, last_read_seq),
+khóa chính theo cặp reader/peer. Bảng tự thêm khi nâng cấp; dữ liệu cũ mặc định
+cursor 0 cho đến khi người dùng xem lại. Tài khoản và tin nhắn được giữ nguyên.
+
+CHAT_MARK_READ chỉ cập nhật cursor của actor đã xác thực, xác nhận history_id thuộc
+đúng cặp và không cho giảm cursor hoặc đặt cursor cho tin tương lai/cặp khác.
+Sự kiện CHAT_READ chỉ gửi chính người đọc, không phải read receipt cho peer.
+Đọc lịch sử bằng CHAT_HISTORY không tự đánh dấu đọc, vì client có thể tải nền.
+GUI gửi đánh dấu riêng khi tin mới nhất đang hiển thị trong hội thoại được xem.

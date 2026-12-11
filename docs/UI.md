@@ -22,6 +22,13 @@ Chức năng hiện hoạt động:
 - Cuộc trò chuyện với bạn bè được sắp theo tin gửi/nhận gần nhất, mới nhất ở đầu.
   Thứ tự giữ qua làm mới, reload và đăng nhập ở trình duyệt khác. Bạn chưa có tin
   nằm sau các cuộc trò chuyện đã có tin, sắp theo username khi cùng mức hoạt động.
+- Trên avatar trong danh sách, chấm xanh là online, chấm xám là offline. Dòng dưới
+  tên hiện tin mới nhất, có “Bạn: ” nếu mình gửi; chưa có tin thì không hiện dòng này.
+  Tin nhận mới nhất chưa đọc dùng chữ đậm. Preview được giới hạn 120 ký tự để giữ
+  khung mạng nhỏ; CSS rút gọn bằng dấu ba chấm khi không đủ chỗ.
+- Đánh dấu đã đọc khi hội thoại mở, cửa sổ đang được xem và tin mới nhất hiển thị
+  ở cuối khung tin. Ở nền, mở tìm kiếm/thông tin che khung hoặc quay về danh sách
+  mobile không tự đánh dấu đọc. Cursor lưu ở server và giữ sau đăng nhập lại.
 - Tab Tất cả chứa bạn bè online/offline; Online lọc bạn đang kết nối. Danh sách
   bạn bè lấy từ SQLite, có cả trên trình duyệt mới và khi chưa có tin nhắn.
 
@@ -132,7 +139,7 @@ Trên Ubuntu thiếu thư viện chạy Chromium, cài một lần bằng
 
 - Node test: 6 tình huống framing và bridge, gồm UTF-8, dữ liệu chia nhỏ/gộp,
   socket riêng mỗi tab, đóng tab giải phóng TCP, từ chối origin khác và frame lỗi.
-- Playwright: 12 tình huống GUI với server C++ và SQLite thật. Kiểm tra đăng nhập,
+- Playwright: 14 tình huống GUI với server C++ và SQLite thật. Kiểm tra đăng nhập,
   hai user online/offline, ghi chú, tìm kiếm, logout, lỗi mật khẩu, phiên trùng,
   mobile, emoji, mất kết nối, giới hạn byte UTF-8 và HTML hiển thị như văn bản.
   Tab đang chọn được kiểm tra độ tương phản khi hệ điều hành dùng chế độ tối/sáng.
@@ -141,6 +148,8 @@ Trên Ubuntu thiếu thư viện chạy Chromium, cài một lần bằng
   không lộ tin sang người khác, Tất cả/Online, mobile và phân trang 22 tin đã lưu.
   Một tình huống kiểm tra thứ tự khi gửi/nhận, gửi cho bạn offline, draft/đang chọn
   không đổi khi dòng di chuyển, làm mới, lọc online và đăng nhập trên context mới.
+  Hai bài preview kiểm tra xanh/xám, preview trống/tin nhận/“Bạn: ”, chữ đậm qua
+  reload/trình duyệt mới, đọc khi cửa sổ đang xem và không đọc ở danh sách mobile.
 - Browser test tự seed database tạm, chọn cổng TCP khả dụng và khởi động UI trên
   5173. Nếu giao diện đang chạy trên 5173, có thể dùng cổng riêng cho kiểm thử:
   `UI_TEST_PORT=5174 npm run test:e2e`.

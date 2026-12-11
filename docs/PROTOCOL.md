@@ -142,7 +142,7 @@ Gửi ngay sau accept, trước các phản hồi khác:
     "server": "chatapp",
     "stage": "friends",
     "max_payload_bytes": 65536,
-    "implemented_operations": ["PING", "ECHO", "LOGIN", "LOGOUT", "ONLINE_LIST", "USER_SEARCH", "FRIEND_REQUEST", "FRIEND_RESPOND", "FRIEND_REQUESTS", "FRIEND_LIST", "PRIVATE_MESSAGE", "CHAT_LIST", "CHAT_HISTORY"]
+    "implemented_operations": ["PING", "ECHO", "LOGIN", "LOGOUT", "ONLINE_LIST", "USER_SEARCH", "FRIEND_REQUEST", "FRIEND_RESPOND", "FRIEND_REQUESTS", "FRIEND_LIST", "PRIVATE_MESSAGE", "CHAT_LIST", "CHAT_HISTORY", "CHAT_MARK_READ"]
   }
 }
 ```
@@ -226,10 +226,11 @@ thời hạn 60 giây cho yêu cầu kết bạn. Các thao tác bên dưới y�
 | FRIEND_REQUEST | target_user_id | friend_request_id, from_user: User, to_user: User |
 | FRIEND_RESPOND | friend_request_id, accept: boolean | friend_request_id, users: User[2] |
 | FRIEND_REQUESTS | `{}` | incoming: FriendRequest[], outgoing: FriendRequest[] |
-| FRIEND_LIST | after_user_id tùy chọn | users: User[], last_message_ids: object, next_after_user_id hoặc null |
+| FRIEND_LIST | after_user_id tùy chọn | users: User[], last_message_ids: object, conversations: object, next_after_user_id hoặc null |
 | PRIVATE_MESSAGE | peer_user_id, text | message_id, accepted_at |
 | CHAT_LIST | after_user_id tùy chọn | Alias của FRIEND_LIST |
 | CHAT_HISTORY | peer_user_id, before tùy chọn | peer: User, messages: StoredMessage[], next_before hoặc null |
+| CHAT_MARK_READ | peer_user_id, history_id | peer_user_id, read_through |
 
 USER_SEARCH tìm chính xác username ASCII 3..32 byte, phân biệt hoa/thường như
 LOGIN, bỏ một tiền tố @ nếu có. Không yêu cầu người được tìm online. relationship
@@ -254,6 +255,7 @@ CHAT_HISTORY sau login; không phát lại event cũ khi reconnect.
 | FRIEND_ACCEPTED | Hai bên đang online | friend_request_id, users: User[2] |
 | FRIEND_REJECTED | Hai bên đang online | friend_request_id, users: User[2] |
 | PRIVATE_MESSAGE | Hai bên đang online, gồm sender | message_id, history_id, conversation_id, sender: User, recipient: User, text, sent_at |
+| CHAT_READ | Chỉ chính người đọc đang online | peer_user_id, read_through |
 
 last_message_ids ánh xạ user_id của từng bạn trong trang tới history_id mới nhất
 của cặp reader/peer, hoặc "0" khi chưa có tin. Các ID là chuỗi số nguyên int64;
@@ -261,6 +263,19 @@ GUI so sánh bằng BigInt giảm dần để xếp cuộc trò chuyện theo ti
 phụ thuộc timestamp hoặc trang lịch sử đã mở. Event PRIVATE_MESSAGE mang cùng
 history_id để cập nhật ngay khi gửi/nhận; refresh giữ giá trị lớn hơn nếu có tin mới
 đến trong lúc tải danh sách. Người chưa có tin xếp sau, theo username.
+
+conversations ánh xạ mỗi peer trong trang tới {last_message, read_through}.
+last_message là null khi chưa có tin, hoặc {history_id, sender_id, text}; text
+là tối đa 120 ký tự đầu để 50 preview, kể cả control character cần escape, vẫn
+vừa frame 64 KiB. read_through là chuỗi int64 >= 0, mặc định "0". GUI in đậm khi
+tin cuối là tin nhận và history_id > read_through; tin mình gửi có tiền tố Bạn:.
+
+CHAT_MARK_READ dùng history_id nguyên dương int64 của một tin trong cặp actor/peer,
+không được tự gán reader bằng payload. Sai định dạng trả INVALID_REQUEST; không có
+tin hoặc thuộc cặp khác trả NOT_FOUND. Cursor tăng đơn điệu bằng max(current, new),
+lệnh lặp/đọc cũ an toàn. Chỉ sau commit mới ack/phát CHAT_READ cho actor. Peer không
+nhận read receipt. CHAT_HISTORY không tự ghi cursor; GUI chỉ mark khi tin mới nhất
+thật sự hiển thị, app đang foreground và không bị danh sách mobile/dialog che.
 
 Friend list trả tối đa 50 user/trang theo user_id tăng dần; dùng next_after_user_id
 cho trang kế tiếp. Danh sách không chứa cờ online; đối chiếu snapshot LOGIN/ONLINE_LIST

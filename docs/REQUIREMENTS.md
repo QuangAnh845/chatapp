@@ -109,10 +109,13 @@ cụ thể khác, phải xác nhận ràng buộc đó trước khi triển khai
 
 ### 5.4. Tồn tại và bảo đảm tin nhắn
 
-- SQLite lưu tài khoản, quan hệ bạn bè, yêu cầu kết bạn và tin riêng.
+- SQLite lưu tài khoản, quan hệ bạn bè, yêu cầu kết bạn, tin riêng và cursor đọc từng người.
 - CHAT_HISTORY đọc đúng cặp reader/peer, reader lấy từ phiên đã xác thực.
 - PRIVATE_MESSAGE chỉ được gửi giữa bạn bè và chỉ báo thành công sau commit.
   Tick không có nghĩa người nhận đã đọc. Không có read receipt trong phạm vi này.
+- Danh sách chat hiện preview tin mới nhất, “Bạn: ” cho tin mình gửi và in đậm tin
+  nhận chưa đọc. Cursor được tăng khi tin mới nhất hiển thị trong hội thoại đang
+  xem, không tự tăng khi tải nền hay chỉ xem danh sách. Cursor không gửi cho peer.
 - Người offline đọc lịch sử khi login; không replay sự kiện hoặc tự retry lệnh ghi.
 - Nhóm/lời mời nhóm là phần M3 tương lai. Ghi chú ECHO chỉ nằm trong phiên GUI.
 
@@ -187,7 +190,7 @@ I/O và cách xử lý partial read/write.
 
 ## 9. Ngoài phạm vi
 
-Đăng ký tài khoản, file/ảnh, đã đọc/đang nhập, gọi thoại/video,
+Đăng ký tài khoản, file/ảnh, báo đã đọc cho người gửi/đang nhập, gọi thoại/video,
 nhiều phiên đồng thời cho một tài khoản và triển khai Internet.
 Không thêm các phần này trước khi hoàn thành và kiểm thử toàn bộ yêu cầu bắt buộc.
 

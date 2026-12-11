@@ -5,7 +5,8 @@
 M0 và M1 đã có server `poll()`/nonblocking, client nhận trên thread riêng,
 SQLite/libsodium, xác thực qua worker, quản lý phiên và danh sách online.
 Các thao tác chạy được: PING, ECHO, LOGIN, LOGOUT, ONLINE_LIST,
-USER_SEARCH, FRIEND_REQUEST, FRIEND_RESPOND, FRIEND_REQUESTS, FRIEND_LIST, PRIVATE_MESSAGE, CHAT_LIST và CHAT_HISTORY.
+USER_SEARCH, FRIEND_REQUEST, FRIEND_RESPOND, FRIEND_REQUESTS, FRIEND_LIST, PRIVATE_MESSAGE,
+CHAT_LIST, CHAT_HISTORY và CHAT_MARK_READ.
 Nhóm và heartbeat chưa triển khai. ECHO chỉ trả về chính người gửi.
 Ngoài client terminal, có giao diện React dùng chung server C++; xem [UI.md](UI.md).
 
@@ -49,9 +50,10 @@ CTest chạy:
   rollback khi lỗi giữa chừng, unique username, đường dẫn mặc định và đầu vào lỗi.
 - `authentication`: 11 tình huống đăng nhập và presence; kiểm tra client bằng
   pseudo-terminal để xác nhận ẩn mật khẩu và khôi phục echo khi thoát/ngắt.
-- `friends_integration`: 8 tình huống tìm username offline, kết bạn/lưu qua restart,
+- `friends_integration`: 10 tình huống tìm username offline, kết bạn/lưu qua restart,
   quyền, yêu cầu giao nhau, nhiều bạn, chuyển lịch sử cũ, CLI gửi offline và metadata
-  tin gần nhất gồm int64 lớn, timestamp trùng, scope đúng từng cặp và qua restart.
+  tin gần nhất gồm int64 lớn, timestamp trùng, scope đúng từng cặp và qua restart;
+  preview/cursor đọc riêng từng user, cursor chỉ tăng, và 50 preview vẫn dưới 64 KiB.
 - `history_integration`: 7 tình huống lưu tin qua restart, phân quyền/phân trang,
   database bị khóa, lỗi commit, giới hạn 32 công việc và logout khi đang ghi.
 
